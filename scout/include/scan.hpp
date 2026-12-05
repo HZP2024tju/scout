@@ -102,7 +102,7 @@ private :
     std::shared_ptr<boost::lockfree::spsc_queue<
     sensor_msgs::msg::LaserScan::SharedPtr, 
     boost::lockfree::capacity<10>
-    >> point_cloud_data_;//点云无锁队列  shared_ptr方便移动数据 点云太大了 呃但是move以后还能pop吗
+    >> point_cloud_data_;//点云无锁队列 给laser用的 shared_ptr方便移动数据 点云太大了 呃但是move以后还能pop吗
     sense::filters filter_{options_};
 
     std::shared_ptr<sense::Laser_node> laser_node_;

@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <algorithm> 
 #include "ceres/jet.h"
+
+#include "settings.hpp"
 namespace compute
 {
 //用p计算odds
@@ -31,6 +33,11 @@ inline int fast_floor(float x)
     // 利用 C++ 默认的向零截断特性，对负数做特殊处理
     int i = static_cast<int>(x);
     return (x < 0 && i != x) ? i - 1 : i;
+}
+inline int8_t Uint15ToOccupancy(uint16_t v) 
+{
+    if (v == unknow_value) return -1;                       // unknown
+    return static_cast<int8_t>(std::lround(v / 32767.0 * 100.0));    
 }
 
 float normalize_angle(float angle) ;

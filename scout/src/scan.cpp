@@ -23,7 +23,7 @@ scan::scan(rclcpp::executors::SingleThreadedExecutor::SharedPtr exec,Options* op
  laser_offset_x(option->laser_offset_x),laser_offset_y(option->laser_offset_y),laser_offset_angle(option->laser_offset_angle),
  point_cloud_size(option->point_cloud_size),use_particle_scan(option->use_particle_scan),ceres_max_step(option->ceres_max_step),
  ceres_max_time(option->ceres_max_time),angle_cost_weight_(option->angle_cost_weight_),translate_cost_weight_(option->Translate_weight),
- active_submaps_(option,uint15tofloat_table,submap_data,front_map_publisher_node_0,front_map_publisher_node_1),Front_ceres_weight(Front_ceres_weight),uint15tofloat_table_(uint15tofloat_table),translate_insert_filter_SquaredValue_(pow(option->translate_insert_filter_value,2)),
+ active_submaps_(option,uint15tofloat_table,submap_data,front_map_publisher_node_0,front_map_publisher_node_1),Front_ceres_weight(option->Front_ceres_weight),uint15tofloat_table_(uint15tofloat_table),translate_insert_filter_SquaredValue_(pow(option->translate_insert_filter_value,2)),
  rotation_insert_filter_value_(option->rotation_insert_filter_value),constraint_cloud_data_(constraint_cloud_data),node_data_(node_data),submap_data_(submap_data)
 {
     scan_node_count=0;
@@ -325,14 +325,6 @@ void scan::scan_build_front()
         filter_.volex_filter(point_cloud_temp);//体素滤波 这里没问题吧  同时过滤掉无效点
         /********notice: 整个过程中必须全程使用全局点云，只在向后端传递数据的时候变为局部********/
          
-        std::vector<Eigen::Vector2f> point_cloud_local;//在堆上重新申请一块内存用来存局部点云
-        Eigen::Rotation2Df R_node_inv(-pose_push_temp.yaw);//倒着转
-        point_cloud_local.reserve(point_cloud_temp.size());//仅拷贝有效点 
-        for (size_t i = 0; i < point_cloud_temp.size(); ++i)
-        {
-            point_cloud_local.emplace_back( R_node_inv*(point_cloud_temp[i] - pose_push_temp.pose) );//转为局部点云
-        } 
-        
         if (active_submaps_.submaps_.size()==0)
         {//如果刚开始还没有活跃子图
 
@@ -349,45 +341,48 @@ void scan::scan_build_front()
             //修正步：发布map -> odom的变换 万一客户端还没启动map节点怎么办？我们是把后端数据交给客户端发布的来节省开销，前端我们自己发布
         }
 
-        uint32_t submap_matching_id_0 = active_submaps_.GetActiveSubmapbuildingPtr()->id;
-        uint32_t submap_matching_id_1 = active_submaps_.GetActiveSubmapMatchingPtr()->id; //防止切换
+        std::vector<Eigen::Vector2f> point_cloud_local;//在堆上重新申请一块内存用来存局部点云
+        Eigen::Rotation2Df R_node_inv(-pose_push_temp.yaw);//倒着转
+        point_cloud_local.reserve(point_cloud_temp.size());//仅拷贝有效点 
+        for (size_t i = 0; i < point_cloud_temp.size(); ++i)
+        {
+            point_cloud_local.emplace_back( R_node_inv*(point_cloud_temp[i] - pose_push_temp.pose) );//转为节点局部点云
+        } 
 
+        //插入使用局部点云
         if(active_submaps_.submaps_.size()==0)
         { 
-            Eigen::Rotation2Df R_submap_inv(-pose_push_temp.yaw);//从全局到子图局部  第一个点是子图的位姿
-            for (auto& point : point_cloud_temp)
-            {
-                point = R_submap_inv*(point - pose_push_temp.pose) ;
-            }
             //转为子图局部点云后插入子图
             active_submaps_.insert(pose_push_temp,point_cloud_temp,miss_point);//插入子图
 
+            constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束//在插入之前获取id
             //向姿态外推器推入当前位姿
             extrapolator_.add_pose(pose_push_temp.pose,pose_push_temp.yaw,front_map_publisher_node_0->now());
         }
         else if( (pose_best_last.pose - pose_push_temp.pose).squaredNorm() > translate_insert_filter_SquaredValue_) 
         { //运动滤波  如果是刚开始也不需要进行运动滤波
-            //插入前必须先转为子图局部点云
-            auto& matching_map_pose = active_submaps_.GetActiveSubmapMatchingPtr()->Pose_origin;
-            Eigen::Rotation2Df R_submap_inv(-matching_map_pose.yaw);//从全局到子图局部
-            for (auto& point : point_cloud_temp)
+            if (active_submaps_.submaps_.size() <= 1)
             {
-                point = R_submap_inv*(point - matching_map_pose.pose) ;
+                constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
             }
+            else
+            { //这里1进2的时候可能会漏一条约束，不过其实无关紧要@TODO
+                constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+                constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[1].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+            }
+            
             //转为子图局部点云后插入子图
             active_submaps_.insert(pose_push_temp,point_cloud_temp,miss_point);//插入子图
-
             //向姿态外推器推入当前位姿
             extrapolator_.add_pose(pose_push_temp.pose,pose_push_temp.yaw,front_map_publisher_node_0->now());
         }
-                                                            
+        
         //向后端传输节点与前端约束 扫描是相对于扫描位姿的局部点云
         node_data_->push(std::make_shared<node_scan>(pose_push_temp,scan_node_count,std::move(point_cloud_local)));
-        constraint_cloud_data_->push(constraint{pose_push_temp,submap_matching_id_0,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
-        constraint_cloud_data_->push(constraint{pose_push_temp,submap_matching_id_1,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
 
         //发布前端地图
         active_submaps_.Publish_active_map();
+
         ++scan_node_count;
         pose_best_last = pose_push_temp;
         point_cloud_temp.clear();

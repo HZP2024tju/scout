@@ -31,7 +31,7 @@ front_map_publisher_node_0_(front_map_publisher_node_0),front_map_publisher_node
     matching_map_=0;
 
 }
-Front_map_publisher::Front_map_publisher(std::string topic_name) : Node("Front_publish_map") 
+Front_map_publisher::Front_map_publisher(std::string topic_name="Front_publish_map") : Node(topic_name) 
 {
     auto qos = rclcpp::QoS(1).transient_local();//@TODO搞明白qos是干嘛的 保证订阅者能收到最后一条消息
     // 创建 Publisher 
@@ -43,7 +43,7 @@ void Front_map_publisher::UpdateCell(std::vector<uint32_t>& renew_arr,Submap2D *
     auto& grid = submap->grid_;
     for (auto& index : renew_arr)
     {
-        grid_msg_.data[grid_indexToOccu_index(index,grid)] = Uint15ToOccupancy(submap->grid_.probability_cells_[index]) ;//这真的兼容吗 uint15->int8
+        grid_msg_.data[grid_indexToOccu_index(index,grid)] = compute::Uint15ToOccupancy(submap->grid_.probability_cells_[index]) ;//这真的兼容吗 uint15->int8
     }
     
 }
@@ -70,7 +70,7 @@ void Front_map_publisher::extend(Submap2D * submap)
     
     for (size_t i = 0; i < grid.probability_cells_.size(); ++i)
     {//填入数据
-        grid_msg_.data[grid_indexToOccu_index(i,grid)] = Uint15ToOccupancy(grid.probability_cells_[i]);
+        grid_msg_.data[grid_indexToOccu_index(i,grid)] = compute::Uint15ToOccupancy(grid.probability_cells_[i]);
     }
     AdjustMapMsg(submap);
 }
@@ -117,12 +117,12 @@ uint16_t Submap2D::GetProbability_local(float x,float y)
     return grid_.Get_Probability(x*inv_resolution_,y*inv_resolution_);
 }
 
-void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_local,const std::vector<Eigen::Vector2f>& miss_points)
-{//主要是处理插入逻辑           点云是局部点云
+void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points)
+{//主要是处理插入逻辑           点云是全局点云
     if(submaps_.size() == 0)
     {//如果是刚开始 分配一个子图
         submaps_.emplace_back(pose_best_global,uint15tofloat_table_,odd_hit_table_,odd_miss_table_,map_num_id_,front_map_publisher_node_0_,option_);
-        submaps_[0].insert(pose_best_global,point_cloud_local,miss_points);
+        submaps_[0].insert(pose_best_global,point_cloud_global,miss_points);
         ++map_num_id_;
         ++insert_count_building_;//计算已插入扫描
     }
@@ -134,8 +134,8 @@ void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Ve
 
             submaps_.emplace_back(pose_best_global,uint15tofloat_table_,odd_hit_table_,odd_miss_table_,map_num_id_,front_map_publisher_node_1_,option_);
             //创建新子图
-            submaps_[0].insert(pose_best_global,point_cloud_local,miss_points);
-            submaps_[1].insert(pose_best_global,point_cloud_local,miss_points);
+            submaps_[0].insert(pose_best_global,point_cloud_global,miss_points);
+            submaps_[1].insert(pose_best_global,point_cloud_global,miss_points);
 
             ++map_num_id_;
             insert_count_matching_ = 1+insert_count_building_;
@@ -143,7 +143,7 @@ void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Ve
         }
         else
         {
-            submaps_[0].insert(pose_best_global,point_cloud_local,miss_points);
+            submaps_[0].insert(pose_best_global,point_cloud_global,miss_points);
             ++insert_count_building_;//只更新图一
         }
     }
@@ -152,7 +152,7 @@ void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Ve
         if (insert_count_matching_ >= insert_count_building_max_-1)
         {//如果可以冻结子图了   再分配一个新子图
             auto& submap_freezee= submaps_[matching_map_];
-            submap_freezee.insert(pose_best_global,point_cloud_local,miss_points);//最后插入这一帧后冻结
+            submap_freezee.insert(pose_best_global,point_cloud_global,miss_points);//最后插入这一帧后冻结
 
             //下面进行对子图的裁剪
             Eigen::Vector2i max_know = submap_freezee.grid_.known_cells_box_.max();
@@ -174,8 +174,8 @@ void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Ve
             //创建新子图 可以反复利用空间
             submaps_[matching_map_].Reset(pose_best_global,map_num_id_);
 
-            submaps_[0].insert(pose_best_global,point_cloud_local,miss_points);
-            submaps_[1].insert(pose_best_global,point_cloud_local,miss_points);//先插入扫描
+            submaps_[0].insert(pose_best_global,point_cloud_global,miss_points);
+            submaps_[1].insert(pose_best_global,point_cloud_global,miss_points);//先插入扫描
 
             ++map_num_id_;
             insert_count_matching_ = 1+insert_count_building_;
@@ -185,8 +185,8 @@ void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Ve
         }
         else
         {
-            submaps_[0].insert(pose_best_global,point_cloud_local,miss_points);
-            submaps_[1].insert(pose_best_global,point_cloud_local,miss_points);//两个都插入扫描
+            submaps_[0].insert(pose_best_global,point_cloud_global,miss_points);
+            submaps_[1].insert(pose_best_global,point_cloud_global,miss_points);//两个都插入扫描
             ++insert_count_building_;
             ++insert_count_matching_;
         }
@@ -194,8 +194,18 @@ void ActiveSubmaps2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Ve
 }
 
 //输入的是局部点云 全局位姿
-void Submap2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_local,const std::vector<Eigen::Vector2f>& miss_points)
+void Submap2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points)
 {                     //@TODO这里需要ai核查一下                                                        //局部点云
+
+    //插入前必须先转为子图局部点云
+    point_cloud_local.resize(point_cloud_global.size());
+
+    Eigen::Rotation2Df R_submap_inv(-Pose_origin.yaw);//从全局到子图局部
+    for (auto& point : point_cloud_local)
+    {
+        point = R_submap_inv*(point - Pose_origin.pose) ;
+    }
+    
     Eigen::AlignedBox2i box_extend;
     for (auto& point : point_cloud_local)
     {

@@ -39,11 +39,7 @@ Scan_point_Msg( float t,float range_in)
         :time_increment(t),range(range_in){}
 };
 
-struct avoid_thread_scan_score_fake_share_
-{//填充48字节
-    uint8_t a[48];
-};
-    //记录选项的结构体 向下传递
+   
 struct node_scan
 {//扫描节点
     Pose_anglef pose;
@@ -52,6 +48,12 @@ struct node_scan
     std::vector<Eigen::Vector2f> point_cloud_global;//点云数据
     node_scan(scout::Pose_anglef& Pose, uint32_t id_in, std::vector<Eigen::Vector2f> point_cloud_global_in) :
     id(id_in),pose(Pose),point_cloud_global(std::move(point_cloud_global_in)){}
+
+    node_scan(const std::shared_ptr<node_scan>& node_in):point_cloud_global(std::move(node_in->point_cloud_global))
+    {
+        pose = node_in->pose;
+        id = node_in->id;
+    }
 };
 
 struct constraint 
@@ -62,10 +64,12 @@ uint32_t node_id;      // 'j' in the paper.
 enum Tag { FRONT_SUBMAP, BACKWARD_SUBMAP } tag;
     constraint(scout::Pose_anglef& Pose,uint32_t submap_id_in,uint32_t node_id_in,Tag tag_in)
     : pose(Pose),submap_id(submap_id_in),node_id(node_id_in),tag(tag_in) {}
+    
+    constraint() : pose(), submap_id(0), node_id(0), tag(FRONT_SUBMAP) {}
 };
 
 struct submap_back
-{//后端子图结构体
+{//前后端通信用子图结构体
 std::vector<uint16_t> flat_grid; //扁平化的位姿
 scout::Pose_anglef Pose_origin;//子图的全局位姿
 const uint32_t id;      //id
@@ -77,8 +81,14 @@ submap_back(scout::Pose_anglef& Pose, uint32_t id_in, std::vector<uint16_t> flat
     : flat_grid(std::move(flat_grid_in)), // 这里依然是 move
       Pose_origin(Pose), 
       id(id_in),min_cell(min_cell_in),lenth(lenth_in),wide(wide_in) {}
+      
+submap_back(const std::shared_ptr<submap_back>& submap_in) 
+    : flat_grid(std::move(submap_in->flat_grid)), // 这里依然是 move
+      Pose_origin(submap_in->Pose_origin), 
+      id(submap_in->id),min_cell(submap_in->min_cell),lenth(submap_in->lenth),wide(submap_in->wide) {}
 };//在后端还原地图来进行发布
 
+ //记录选项的结构体 向下传递
 struct Options
 {
     int vox_lenth;//体素滤波长  一般都是 1/分辨率
@@ -115,6 +125,9 @@ struct Options
     float translate_insert_filter_value;
     float rotation_insert_filter_value;
     uint16_t insert_count_building_max;//前端活跃子图最多插入扫描数
+
+    std::string Back_topicname= "back_publish_map"; //后端地图发布名称
+    std::string Front_topicname=    "Front_publish_map";//前端
 };
 }
 #endif

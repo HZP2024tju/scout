@@ -47,12 +47,6 @@ public:
         grid_pub_->publish(grid_msg_);
     }
 private:
-    inline int8_t Uint15ToOccupancy(uint16_t v) 
-    {
-        if (v == unknow_value) return -1;                       // unknown
-        return static_cast<int8_t>(std::lround(v / 32767.0 * 100.0));    
-    }
-
     
     inline uint32_t grid_indexToOccu_index(uint32_t flat_index,grid2d& grid) const 
     {
@@ -75,7 +69,7 @@ public:
    uint16_t GetProbability_global(float x,float y);
 
    uint16_t GetProbability_local(float x,float y);
-  void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_local,const std::vector<Eigen::Vector2f>& miss_points);
+  void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points);
 
   void RayToRenewGrid(const Eigen::Vector2i& point_begin,
                               const Eigen::Vector2i& point_end,
@@ -133,7 +127,7 @@ const {//@TODO试试双三次插值看看
     float cos_yaw_;
     float sin_yaw_ ;
    
-    
+    std::vector<Eigen::Vector2f> point_cloud_local;//防止反复申请 
 
    const std::shared_ptr<std::vector<float>> uint15tofloat_table_;//uint16/2转float的表格
    const std::shared_ptr<std::vector<uint16_t>> odd_hit_table_; //odd命中更新表格
@@ -149,7 +143,7 @@ class ActiveSubmaps2D
     boost::lockfree::capacity<30>
     >>& submap_data,std::shared_ptr<Front_map_publisher> front_map_publisher_node_0,std::shared_ptr<Front_map_publisher> front_map_publisher_node_1);
 
-  void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_local,const std::vector<Eigen::Vector2f>& miss_points);
+  void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points);
    uint16_t GetProbability_global(float x,float y);
    uint16_t GetProbability_local(float x,float y);
 
