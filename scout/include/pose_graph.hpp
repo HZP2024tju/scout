@@ -38,13 +38,16 @@ public:
 
     void MakeMapData(const std::shared_ptr<submap_back>& submap_in) 
     {
-        auto& submap_new = submap_pub_list_.submaps.emplace_back(); 
+        auto& submap_new = submap_pub_list_.submaps.emplace_back(); //创建新的子图
 
         submap_new.id = submap_in->id;
         submap_new.lenth = submap_in->lenth;
         submap_new.width = submap_in->wide;
-        submap_new.min_x = submap_in->min_cell.x();
-        submap_new.min_y = submap_in->min_cell.y();
+        submap_new.min_grid_x = submap_in->min_cell.x();
+        submap_new.min_grid_y = submap_in->min_cell.y();
+        submap_new.x = submap_in->Pose_origin.pose.x();
+        submap_new.y = submap_in->Pose_origin.pose.y();
+        submap_new.yaw = submap_in->Pose_origin.yaw;
         submap_new.resolution = resolution_;
         submap_new.data.reserve(submap_in->flat_grid.size());
         for(auto& point : submap_in->flat_grid)
@@ -62,7 +65,7 @@ public:
 
 private:
     rclcpp::Publisher<scout_msg::msg::SubmapList>::SharedPtr pub_;    
-    float resolution_;
+    const float resolution_;
     scout_msg::msg::SubmapList submap_pub_list_;
 };
 

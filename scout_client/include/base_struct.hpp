@@ -102,7 +102,6 @@ struct Options
     float laser_start;//雷达是顺时针还是逆时针 1(true)为逆时针 设置扫描起步，比如如果是360°顺时针，这里就是2pi
     uint16_t laser_hz;//雷达扫描频率
     uint32_t point_cloud_size ;//360  //请在运行前确定 雷达单次扫描最大点云数
-    bool see_map  ;//是否发布地图  0就是只会在结束时发一次地图并记录 1
     bool use_particle_scan; //是否使用粒子滤波粗匹配
     float angle_search_window;//醋扫的角度窗口 最高是360°
     float linear_search_window;//粗扫的线性窗口

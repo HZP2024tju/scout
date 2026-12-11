@@ -8,6 +8,8 @@
 #include "boost/lockfree/spsc_queue.hpp"
 #include "boost/thread/thread.hpp"
 #include <memory>
+#include <tf2_ros/transform_broadcaster.h>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 
 #include "base_struct.hpp"
 namespace sense{
@@ -36,18 +38,25 @@ class odom_node : public rclcpp::Node
 public:
     struct OdomMsg
     {
+        geometry_msgs::msg::Quaternion yaw_q;
         rclcpp::Time stamp;//时间戳
         Eigen::Vector2f pose;
 
-        OdomMsg(const rclcpp::Time& t, const Eigen::Vector2f& d) 
-        : stamp(t), pose(d) {}
+        OdomMsg(const rclcpp::Time& t, const Eigen::Vector2f& d,geometry_msgs::msg::Quaternion& yaw_q_in) 
+        : stamp(t), pose(d),yaw_q(yaw_q_in){}
+        OdomMsg() = default;
     };
     odom_node(std::string name,std::shared_ptr<boost::lockfree::spsc_queue<OdomMsg,boost::lockfree::capacity<50>> >quene ,std::string topic = "odom");
+
+    void publishMapToOdom(const OdomMsg& odom_msg,const scout::Pose_anglef& Pose_best_map) ;
 private:
     void odom_callback(const nav_msgs::msg::Odometry::SharedPtr& odom_data );
     
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_; //SharePtr便于管理
     std::shared_ptr<boost::lockfree::spsc_queue<OdomMsg,boost::lockfree::capacity<50>> > quene_;
+
+    geometry_msgs::msg::TransformStamped tf_map_to_odom_; //发布map2odom变换
+    std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     /*无锁队列 我们是单消费者单生产者情况,这样很快
     为了性能，不另外设置保存数据队列来处理历史数据，因为我们认为下位机是固定间隔上传数据的
     在抛出旧数据时我们只检查队列末尾的时间*/
@@ -62,20 +71,29 @@ public:
 
    void use_odom_node(std::string name = "odom_node", std::string topic = "odom")
     {
+        odom_data_ = std::make_shared<boost::lockfree::spsc_queue<odom_node::OdomMsg,boost::lockfree::capacity<50>>>();
         odom_node_ = std::make_shared<odom_node>(name, odom_data_, topic);
         exec_->add_node(odom_node_);
     }
     
     void use_imu_node(std::string name = "imu_node", std::string topic = "imu")
     {
+        angle_velocityer_ = std::make_shared<boost::lockfree::spsc_queue<Imu_node::ImuMsg,boost::lockfree::capacity<50>>>() ;
         imu_node_ = std::make_shared<Imu_node>(name, angle_velocityer_, topic);
         exec_->add_node(imu_node_);
     }
-    
+    inline void publishMapToOdom( scout::Pose_anglef& Pose_best_map) 
+    {
+        odom_node_->publishMapToOdom(odom_msg_last,Pose_best_map);
+    }
+
+    void publishMapToOdom(const scout::Pose_anglef& Pose_best_map) ;//发布修正tf变换
+
     void add_pose(Eigen::Vector2f &new_pose,float &angle, rclcpp::Time stamp);//进来一个新的最优位姿
     void extrapolator(const double& time_push,scout::Pose_anglef& pose_push);//外推
 
     std::deque<scout::Pose_time> pose_data_;//位姿队列
+    odom_node::OdomMsg odom_msg_last; //最后的odom数据，方面外面拉取
 private:
 
     std::shared_ptr<Imu_node> imu_node_;
@@ -93,7 +111,7 @@ private:
     //float linlinear_velocityer_from_outside_;//下位机推导的线速度
     // std::queue<Eigen::Vector4f> angle_from_outside_;// 下位机推导的角度 四元数形式 节省计算
    // float imu_offset; //imu零飘
-
+    
     const double pose_trust_time_; //位姿有效时间
     Eigen::Vector2f velocity_from_poses_;
     float angle_velocity_from_poses_;//从位姿推导

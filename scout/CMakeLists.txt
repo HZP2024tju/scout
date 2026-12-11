@@ -3,7 +3,11 @@ project(scout)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
+  add_compile_options(-g)   # 
+  add_compile_options(-O2)  # 后面可以改成O2
 endif()
+
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # find dependencies
@@ -83,8 +87,14 @@ target_include_directories(scout_core PUBLIC  #头文件
 
 add_executable(main src/main.cpp)
 target_link_libraries(main PRIVATE scout_core)
-
+install(TARGETS main
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 add_executable(port src/stm32/port.cpp)
 target_link_libraries(port PRIVATE scout_core)
+install(TARGETS port
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()

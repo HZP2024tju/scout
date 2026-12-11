@@ -23,13 +23,15 @@ ActiveSubmaps2D::ActiveSubmaps2D(Options* option,const std::shared_ptr<std::vect
     >>& submap_data,std::shared_ptr<Front_map_publisher> front_map_publisher_node_0,std::shared_ptr<Front_map_publisher> front_map_publisher_node_1)
 :
 uint15tofloat_table_(uint15tofloat_table),insert_count_building_max_(option->insert_count_building_max),option_(option),submap_data_(submap_data),
-front_map_publisher_node_0_(front_map_publisher_node_0),front_map_publisher_node_1_(front_map_publisher_node_1)
+front_map_publisher_node_0_(front_map_publisher_node_0),front_map_publisher_node_1_(front_map_publisher_node_1),
+odd_hit_table_(make_odd_table(option->hit_value,uint15tofloat_table)),
+odd_miss_table_(make_odd_table(option->miss_value,uint15tofloat_table))
 {
     insert_count_building_=0;
     insert_count_matching_=0;
     map_num_id_=0;
     matching_map_=0;
-
+    
 }
 Front_map_publisher::Front_map_publisher(std::string topic_name="Front_publish_map") : Node(topic_name) 
 {
@@ -201,9 +203,10 @@ void Submap2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>
     point_cloud_local.resize(point_cloud_global.size());
 
     Eigen::Rotation2Df R_submap_inv(-Pose_origin.yaw);//从全局到子图局部
-    for (auto& point : point_cloud_local)
+
+    for (size_t i = 0; i < point_cloud_global.size(); ++i)
     {
-        point = R_submap_inv*(point - Pose_origin.pose) ;
+        point_cloud_local[i] = R_submap_inv * (point_cloud_global[i] - Pose_origin.pose);
     }
     
     Eigen::AlignedBox2i box_extend;
@@ -225,12 +228,11 @@ void Submap2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>
     const double inv_kSubpixelScale = 1.0/kSubpixelScale_; //1/100
   
     Eigen::Rotation2D beginToSubmap(-Pose_origin.yaw);//子图旋转角
-    const Eigen::Vector2i super_begin_middle = (beginToSubmap * (pose_best_global.pose - Pose_origin.pose)  *inv_superscaled_resolution).cast<int>() ;//取前两维 获得激光发出点的栅格坐标  将世界位姿转为超采样栅格坐标
-    const Eigen::Vector2i super_begin(compute::fast_floor(super_begin_middle.x()),compute::fast_floor(super_begin_middle.y()));
-
-    Eigen::Vector2i super_max = grid_.max_ * inv_superscaled_resolution;
-    Eigen::Vector2i super_min = grid_.min_ * inv_superscaled_resolution;
-    // 计算结尾命中点
+    const Eigen::Vector2f origin_local = beginToSubmap * (pose_best_global.pose - Pose_origin.pose);
+    const Eigen::Vector2i super_begin(
+        compute::fast_floor(origin_local.x() * inv_superscaled_resolution),
+        compute::fast_floor(origin_local.y() * inv_superscaled_resolution));
+    // 计算起始点
 
   //  std::function get_index([super_min,super_max,super_lenth_]
    //     (int x,int y){ return (y-super_min.y()) *super_lenth_ + x-super_min.x();});//计算超采样的index
@@ -243,20 +245,27 @@ void Submap2D::insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>
 
     Eigen::Vector2i point_temp;
   //下面使用超采样的射线更新栅格
-    for (const Eigen::Vector2f& miss_point : point_cloud_local) 
-    {
-        point_temp[0]  = compute::fast_floor(miss_point.x()); 
-        point_temp[1]  = compute::fast_floor(miss_point.y()); 
-        RayToRenewGrid(super_begin,point_temp * inv_superscaled_resolution, odd_miss_table_,miss_points_renew,inv_kSubpixelScale);
-    }
 
     for (const Eigen::Vector2f& hit_point : point_cloud_local) 
     {
-        point_temp[0]  = compute::fast_floor(hit_point.x()); 
-        point_temp[1]  = compute::fast_floor(hit_point.y()); 
-        RayToRenewGrid(super_begin,point_temp * inv_superscaled_resolution, odd_hit_table_,miss_points_renew,inv_kSubpixelScale);
+        point_temp[0]  = compute::fast_floor(hit_point.x()* inv_superscaled_resolution); 
+        point_temp[1]  = compute::fast_floor(hit_point.y()* inv_superscaled_resolution); 
+        RayToRenewGrid(super_begin,point_temp, odd_miss_table_,miss_points_renew,inv_kSubpixelScale);
     }
-   
+
+    point_cloud_local.resize(miss_points.size());//复用一下
+    for (size_t i = 0; i < miss_points.size(); ++i)
+    {
+        point_cloud_local[i] = R_submap_inv * (miss_points[i] - Pose_origin.pose);
+    }
+    
+    for (const Eigen::Vector2f& miss_point : point_cloud_local) 
+    {
+        point_temp[0]  = compute::fast_floor(miss_point.x()* inv_superscaled_resolution); 
+        point_temp[1]  = compute::fast_floor(miss_point.y()* inv_superscaled_resolution); 
+        RayToRenewGrid(super_begin,point_temp , odd_miss_table_,miss_points_renew,inv_kSubpixelScale);
+    }
+
     front_map_publisher_node_->UpdateCell(miss_points_renew,this);
     front_map_publisher_node_->UpdateCell(hit_points_renew,this);//更新发布消息
 

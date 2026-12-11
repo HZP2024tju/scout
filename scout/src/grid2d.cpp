@@ -25,8 +25,6 @@ void grid2d::extend(Eigen::Vector2i& min,Eigen::Vector2i& max)
 
     if( !max_cells_box_.contains(min)|| !max_cells_box_.contains(max))
     {
-        int extend_lenth=lenth_;
-        int extend_wide = wide_;
 
         Eigen::Vector2i current_min(-lenth_,-wide_);//自动先乘2
         Eigen::Vector2i current_max(lenth_,wide_);
@@ -35,7 +33,7 @@ void grid2d::extend(Eigen::Vector2i& min,Eigen::Vector2i& max)
                current_min.x() > min.x() || current_min.y() > min.y()) 
         {
             current_max = current_max.array() * 2;
-            current_min = current_min.array() * 2;
+            current_min = current_min.array() * 2;  //我们可以保证min点都是负的所以可以这样倍增
         }
         uint32_t new_lenth = current_max.x()- current_min.x()+1;
         uint32_t new_wide = current_max.y()- current_min.y()+1;
@@ -62,18 +60,22 @@ void grid2d::extend(Eigen::Vector2i& min,Eigen::Vector2i& max)
 
 void grid2d::ApplyLookupTable(int x,int y,const std::shared_ptr<std::vector<uint16_t>>table,std::vector<uint32_t>& renew_point)
 {
-    uint32_t index = Get_index(x,y);
-    auto& cell_ = probability_cells_[index];
-    if((cell_ & kUpdateFlag) | !max_cells_box_.contains(Eigen::Vector2i(x,y)))
-    {//如果已更新   或者越界访问了  这样也可以防止无端地更新墙后的东西
-        return;
-    }
-    else
+    if(max_cells_box_.contains(Eigen::Vector2i(x,y)))
     {
-       cell_ = (*table)[probability_cells_[index]] ;//用odd进行更新
-       cell_ = cell_ | kUpdateFlag;
-       renew_point.emplace_back(index);
-    } 
+        uint32_t index = Get_index(x,y);
+        auto& cell_ = probability_cells_[index];
+
+        if(cell_ & kUpdateFlag)
+        {//如果已更新    这样也可以防止无端地更新墙后的东西
+            return;
+        }
+        else
+        {
+            cell_ = (*table)[probability_cells_[index]] ;//用odd进行更新
+            cell_ = cell_ | kUpdateFlag;
+            renew_point.emplace_back(index);
+        } 
+    }
 }
 
 

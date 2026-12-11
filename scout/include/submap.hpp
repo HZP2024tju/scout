@@ -163,6 +163,7 @@ class ActiveSubmaps2D
     {
         submap.front_map_publisher_node_->PublishGrid();
     }
+    RCLCPP_INFO(front_map_publisher_node_0_->get_logger(),"已成功发布活跃地图\n");
   }
   std::vector<Submap2D> submaps_; //两个map
   uint16_t scan_limit;

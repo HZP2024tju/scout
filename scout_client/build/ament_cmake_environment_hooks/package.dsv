@@ -1,0 +1,4 @@
+source;share/scout_client/local_setup.bash
+source;share/scout_client/local_setup.dsv
+source;share/scout_client/local_setup.sh
+source;share/scout_client/local_setup.zsh

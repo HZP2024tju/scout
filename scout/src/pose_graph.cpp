@@ -53,8 +53,10 @@ void optimizen_builder::recv_submap()
         submaps_.emplace_back(submap_ptr_temp);//注意这里会移走元数据
         //看看要不要进行回环优化 只要有子图就反向进行有概率的约束构建
     }
-    
-    publisher->Map_publish();
+    if (!submaps_.empty())
+    {
+         publisher->Map_publish();
+    }
     //发布地图
 }
 }//namespace

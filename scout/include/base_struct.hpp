@@ -91,6 +91,8 @@ submap_back(const std::shared_ptr<submap_back>& submap_in)
  //记录选项的结构体 向下传递
 struct Options
 {
+    float hit_value;
+    float miss_value;//栅格命中和未命中的odd更新值
     int vox_lenth;//体素滤波长  一般都是 1/分辨率
     double pose_trust_time;
     double odom_trust_time;
@@ -101,9 +103,9 @@ struct Options
     bool  laser_follow_clock;//雷达是顺时针还是逆时针 1(true)为逆时针
     float laser_start;//雷达是顺时针还是逆时针 1(true)为逆时针 设置扫描起步，比如如果是360°顺时针，这里就是2pi
     uint16_t laser_hz;//雷达扫描频率
-    uint32_t point_cloud_size ;//360  //请在运行前确定 雷达单次扫描最大点云数
     bool see_map  ;//是否发布地图  0就是只会在结束时发一次地图并记录 1
     bool use_particle_scan; //是否使用粒子滤波粗匹配
+    bool use_fix_pointcloud_with_imu;//使用去畸变
     float angle_search_window;//醋扫的角度窗口 最高是360°
     float linear_search_window;//粗扫的线性窗口
     float search_step_linear;//线性搜索步长
@@ -119,8 +121,6 @@ struct Options
     float ceres_max_time;
     float ceres_max_step;//ceres最大迭代时间与步长 前端
     double kSubpixelScale;//亚精度因子
-    float value_hit;
-    float value_miss;//命中/空闲的概率
 
     float translate_insert_filter_value;
     float rotation_insert_filter_value;

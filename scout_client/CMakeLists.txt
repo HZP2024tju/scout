@@ -3,6 +3,8 @@ project(scout_client)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
+  add_compile_options(-g)   # 
+  add_compile_options(-O2)  # 后面可以改成O2
 endif()
 
 # find dependencies
@@ -14,7 +16,11 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(scout_msg REQUIRED)
 find_package(Eigen3 REQUIRED)
-
+find_package(Boost REQUIRED COMPONENTS system thread)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 # uncomment the following section in order to fill in
 # further dependencies manually.
 # find_package(<dependency> REQUIRED)
@@ -39,9 +45,14 @@ add_library(client_core
 target_link_libraries(client_core PUBLIC
     rclcpp::rclcpp
     nav_msgs::nav_msgs
+    tf2::tf2
+    tf2_ros::tf2_ros
     geometry_msgs::geometry_msgs
+    tf2_geometry_msgs::tf2_geometry_msgs
     scout_msg::scout_msg
     Eigen3::Eigen
+    Boost::system 
+    Boost::thread
 )
 
 target_include_directories(client_core PUBLIC  #头文件
@@ -51,5 +62,8 @@ target_include_directories(client_core PUBLIC  #头文件
 
 add_executable(client_node src/main.cpp)
 target_link_libraries(client_node PRIVATE client_core)
+install(TARGETS client_node
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 ament_package()

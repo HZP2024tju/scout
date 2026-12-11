@@ -16,7 +16,7 @@ class grid2d
 {
 public:
     grid2d(int lenth , int wide);//这里确定子图的栅格的大小
-    ~grid2d();
+
 
     // @todo 这里inline真的好吗
 inline uint16_t Get_Probability(int x,int y) const

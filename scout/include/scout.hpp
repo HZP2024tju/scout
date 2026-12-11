@@ -23,7 +23,7 @@ public:
     MapBuilder(Options* options):options_(options),uint15tofloat_table_(make_Uint15tofloat_table())
     {//@todo 这里应该按options选择是否使用imu odom等 
         //call_backs_ = std::make_shared<rclcpp::CallbackGroup>(rclcpp::CallbackGroupType::MutuallyExclusive, false);  好像没用上
-        exec_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+        
 
     }
       
@@ -43,9 +43,11 @@ public:
     {   
         /* 测试用 @TODO 下面的选项改为可选的 */
         scaner.use_laser_node();
-
+        
         exec_thread_ = boost::thread([this]() 
             {this->exec_->spin();});//分一个线程出去专门跑节点与回调 我们是事件驱动模型 所有节点启动必须在这之前
+
+        //申请线程运行 当然要确定节点已经全部add了
         
         back_thread_ = boost::thread([this]() 
         {
@@ -70,7 +72,8 @@ private:
     Options* options_;
 
     //rclcpp::CallbackGroup::SharedPtr call_backs_;  //多线程回调函数组
-    std::shared_ptr<rclcpp::executors::SingleThreadedExecutor> exec_; //嵌入式平台（树莓派4b）性能有限，对于小开销的回调而言串行或许是更好的做法
+    std::shared_ptr<rclcpp::executors::SingleThreadedExecutor> exec_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+                         //嵌入式平台（树莓派4b）性能有限，对于小开销的回调而言串行或许是更好的做法    这个必须写在最上面 @TODO优化这里的写法
     boost::thread exec_thread_;
     boost::thread back_thread_;
 
