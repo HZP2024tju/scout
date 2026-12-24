@@ -12,11 +12,12 @@ scout_client_node::scout_client_node(client_options* options,std::string Sub_top
          // 两个订阅 → 同一个 mpmc 队列
     sub_active0_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
         "active_grid_0", qos,
-        [this](nav_msgs::msg::OccupancyGrid::SharedPtr msg){ this->front_active_recv_callback(msg); });
+        [this](nav_msgs::msg::OccupancyGrid::SharedPtr msg){ this->front_active0_recv_callback(msg); });
     sub_active1_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
         "active_grid_1", qos,
-        [this](nav_msgs::msg::OccupancyGrid::SharedPtr msg){ this->front_active_recv_callback(msg); });
+        [this](nav_msgs::msg::OccupancyGrid::SharedPtr msg){ this->front_active1_recv_callback(msg); });
 
+        
     resolution_ = options->resolution;
     inv_resolution_ = 1.0/resolution_;
     min_cell[1] = - options->wide/options->resolution/2.0;
@@ -54,7 +55,7 @@ void scout_client_node::check_and_insert_front_msg()
 
     boost::mutex::scoped_lock lock(map_mutex_);//rall写法 上锁
 
-    while (front_msgs_.pop(msg))
+    while (front_active0_msgs_.pop(msg) || front_active1_msgs_.pop(msg))
     {
         Eigen::Vector2i map_min(fast_floor(msg->info.origin.position.x * inv_resolution_),
                                 fast_floor(msg->info.origin.position.y*inv_resolution_));
@@ -88,15 +89,19 @@ void scout_client_node::check_and_insert_front_msg()
             Eigen::Vector2d point_world=  ((R* Eigen::Vector2d{ (i % msg->info.width)*resolution,i/msg->info.width*resolution})
                                         +  submap_origin) * inv_resolution_ ;//先计算相对坐标然后换为世界坐标最后转为我们的栅格
             Eigen::Vector2i point_grid(fast_floor(point_world.x()),fast_floor(point_world.y()));
-            if(max_grid_box_.contains(point_grid))
-            {//以防万一再检查一次
+            if (msg->data[i] != -1 && max_grid_box_.contains(point_grid))
+            {
                 point_grid -= min_cell;
-                map_.data[point_grid.x() + point_grid.y()*lenth_ ] = msg->data[i];//更新点 这里肯定会被反复更新，正好就拿最新的map作为数据了
+                int8_t& cell = map_.data[point_grid.x() + point_grid.y()*lenth_];
+                if (msg->data[i] > 0 || cell < 0)   // 占据总是写；空闲只写进未知格(-1)
+                    cell = msg->data[i];
             }
         }
+        RCLCPP_INFO(this->get_logger(),"已收到前端map");
     }
 
     map_.header.stamp = this->now();
     pub_->publish(map_);//发布
+    
 }
 }//namespace

@@ -66,7 +66,7 @@ public:
   const std::shared_ptr<std::vector<uint16_t>> odd_miss_table,uint32_t id ,std::shared_ptr<Front_map_publisher> front_map_publisher_node,
   const Options* option);   //起始世界位姿       转换表    设置   
 
-   uint16_t GetProbability_global(float x,float y);
+   const uint16_t GetProbability_global(float x,float y);
 
    uint16_t GetProbability_local(float x,float y);
   void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points);
@@ -96,7 +96,7 @@ const {//@TODO试试双三次插值看看
     
     if (!grid_.known_cells_box_.contains(Eigen::Vector2i(x0, y0)) ||!grid_.known_cells_box_.contains(Eigen::Vector2i(x1, y1)))
     {
-      return T(unknow_value);
+      return T(unknow_value);//这样做是不是不太好？@TODO
     }
     
     T dx = x * T(inv_resolution_)- T(x0);

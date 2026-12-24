@@ -6,10 +6,11 @@
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include "Eigen/Dense"
 #include <memory>
-#include "boost/lockfree/queue.hpp"
+#include "boost/lockfree/spsc_queue.hpp"
 #include "boost/thread/mutex.hpp"
 #include "boost/thread.hpp"
 #include <tf2/utils.h>
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp" // 关键：引入 fromMsg 的声明
 
 #include "base_struct.hpp"
 #include "scout_msg/msg/submap_grid.hpp"
@@ -141,9 +142,15 @@ private:
         
     }
 
-    void front_active_recv_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+    void front_active0_recv_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
     {
-            front_msgs_.push(msg);
+        front_active0_msgs_.push(msg);
+        //我们仅推入就行了
+    }
+
+    void front_active1_recv_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+    {
+        front_active1_msgs_.push(msg);
         //我们仅推入就行了
     }
     
@@ -165,8 +172,8 @@ private:
     rclcpp::Subscription<scout_msg::msg::SubmapList>::SharedPtr sub_; 
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr sub_active0_, sub_active1_;
 
-    boost::lockfree::queue<nav_msgs::msg::OccupancyGrid::SharedPtr, boost::lockfree::capacity<300>> front_msgs_;
-
+    boost::lockfree::spsc_queue<nav_msgs::msg::OccupancyGrid::SharedPtr, boost::lockfree::capacity<100>> front_active0_msgs_,front_active1_msgs_;
+    
     nav_msgs::msg::OccupancyGrid map_;
 };
 }

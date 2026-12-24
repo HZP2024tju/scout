@@ -123,10 +123,11 @@ void scan::scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vect
 
     std::vector<ThreadBestResult>  score_result; //各个线程得到的最好分数与位姿 对齐64Byte的缓存行 在其它机器上可能就要改一下@TODO
     score_result.resize(SCOUT_OMP_THREAD_NUM_FRONT);
-    //圆形或者扇形搜索空间内进行点云变换并打分  @todo 这里需要测试并行是否比串行快
+    //圆形或者扇形搜索空间内进行点云变换并打分  @todo 这里需要测试并行是否比串行快  说实话因为伪共享读取活跃子图，并不能保证速度更快
     #pragma omp parallel num_threads(SCOUT_OMP_THREAD_NUM_FRONT) 
     {
-        score_result[omp_get_thread_num()].score =0;
+        const uint32_t thread_num = omp_get_thread_num();
+        score_result[thread_num].score =0;
         float score;
         float delta_yaw;//相对于原本的点云旋转了多少角度
         float cos_d;
@@ -168,10 +169,10 @@ void scan::scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vect
                 score *= std::exp(-std::pow((std::hypot(current_pose_x-pose_origin.pose.x(), current_pose_y-pose_origin.pose.y()) * translate_cost_weight_+
                             std::abs(delta_yaw) * angle_cost_weight_),2))/ static_cast<float>(point_cloud.size());;//乘一个惩罚系数，距离原始位姿越远越需要惩罚@TODO hypot和pow运行较慢待测试
                                
-                if (score > score_result[omp_get_thread_num()].score)
+                if (score > score_result[thread_num].score)
                 {//确定最佳位姿
-                    score_result[omp_get_thread_num()].pose = Pose_anglef{current_pose_x,current_pose_y,pose_origin.yaw+delta_yaw};
-                    score_result[omp_get_thread_num()].score =  score;//这里不需要设计best_score 本来数组里存的就是
+                    score_result[thread_num].pose = Pose_anglef{current_pose_x,current_pose_y,pose_origin.yaw+delta_yaw};
+                    score_result[thread_num].score =  score;//这里不需要设计best_score 本来数组里存的就是
                 }
                 
                 current_pose_x += linear_dx;

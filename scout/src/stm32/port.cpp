@@ -111,6 +111,7 @@ private:
         std::memcpy(&msg_odom.pose.pose.position.y,frame_start+9,sizeof(float));//odom     我们如此指定通信协议
         pub_imu_->publish(msg_imu);//发布
         pub_odom_->publish(msg_odom);//发布
+        //@TODO发布odom->base_link的tf变换
     }
     uint8_t recv_buffer_[recv_buff_size];
     std::vector<uint8_t> frame_buffer_; //头部必然为包头

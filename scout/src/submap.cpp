@@ -95,7 +95,7 @@ void Front_map_publisher::ResetBySubmap(Submap2D * submap)
 
 
 //按全局坐标获取概率
-uint16_t ActiveSubmaps2D::GetProbability_global(float x,float y)
+uint16_t ActiveSubmaps2D::GetProbability_global(float x,float y) const
 {
     return  submaps_[matching_map_].GetProbability_global(x,y);
 }
