@@ -68,7 +68,7 @@ inline void clearFlag(std::vector<uint32_t>& renew_point)
         max_cells_box_.extend(max_);
         max_cells_box_.extend(min_);
 
-        probability_cells_.resize(lenth_ * wide_, unknow_value); 
+        probability_cells_.assign(lenth_ * wide_, unknow_value);
     }
     
     Eigen::AlignedBox2i max_cells_box_;//最大边界

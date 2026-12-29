@@ -19,7 +19,9 @@ void Laser_node::laser_callback(const sensor_msgs::msg::LaserScan::SharedPtr sca
 {//话题回调函数   基于标准消息
         //调用滤波器
         //调用前端
+    scan->header.stamp = scan->header.stamp;
     point_cloud_data_->push(std::move(scan));
+    
 }
 
 

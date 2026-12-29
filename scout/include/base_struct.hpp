@@ -73,19 +73,34 @@ struct submap_back
 std::vector<uint16_t> flat_grid; //扁平化的位姿
 scout::Pose_anglef Pose_origin;//子图的全局位姿
 const uint32_t id;      //id
-const uint32_t lenth;
+const uint32_t length;
 const uint32_t wide;
 const Eigen::Vector2i min_cell;   // 裁剪后左下角格子栅格坐标
+
+//从局部栅格坐标获取index
+uint16_t GetLocalFlatValue(Eigen::Vector2i local_pose) const
+{
+    uint32_t index = local_pose.x() - min_cell.x() + length * (local_pose.y() - min_cell.y());
+    if (index >= flat_grid.size())
+    {
+        return 0;//@TODO这里超出时是静默的 有没有方法抛出错误?
+    }
+    else
+    {
+        return flat_grid[index];
+    }
+}
+
 submap_back(scout::Pose_anglef& Pose, uint32_t id_in, std::vector<uint16_t> flat_grid_in,Eigen::Vector2i min_cell_in,
-            uint32_t lenth_in,uint32_t wide_in) 
+            uint32_t length_in,uint32_t wide_in) 
     : flat_grid(std::move(flat_grid_in)), // 这里依然是 move
       Pose_origin(Pose), 
-      id(id_in),min_cell(min_cell_in),lenth(lenth_in),wide(wide_in) {}
+      id(id_in),min_cell(min_cell_in),length(length_in),wide(wide_in) {}
       
 submap_back(const std::shared_ptr<submap_back>& submap_in) 
     : flat_grid(std::move(submap_in->flat_grid)), // 这里依然是 move
       Pose_origin(submap_in->Pose_origin), 
-      id(submap_in->id),min_cell(submap_in->min_cell),lenth(submap_in->lenth),wide(submap_in->wide) {}
+      id(submap_in->id),min_cell(submap_in->min_cell),length(submap_in->length),wide(submap_in->wide) {}
 };//在后端还原地图来进行发布
 
  //记录选项的结构体 向下传递
@@ -93,14 +108,16 @@ struct Options
 {
     float hit_value;
     float miss_value;//栅格命中和未命中的odd更新值
-    int vox_lenth;//体素滤波长  一般都是 1/分辨率
+    float vox_lenth;//体素滤波长  一般都是 1/分辨率
+    float range_min;
+    float range_max;
     double pose_trust_time;
     double odom_trust_time;
     double imu_trust_time;
     float laser_offset_x;//雷达相对于base_link的偏移
     float laser_offset_y;//雷达相对于base_link的偏移
     float laser_offset_angle;//雷达相对于base_link的偏移 我们是右手系逆时针为正
-    bool  laser_follow_clock;//雷达是顺时针还是逆时针 1(true)为逆时针
+    int8_t  laser_follow_clock;//雷达是顺时针还是逆时针 1(true)为逆时针
     float laser_start;//雷达是顺时针还是逆时针 1(true)为逆时针 设置扫描起步，比如如果是360°顺时针，这里就是2pi
     uint16_t laser_hz;//雷达扫描频率
     bool see_map  ;//是否发布地图  0就是只会在结束时发一次地图并记录 1
@@ -119,15 +136,25 @@ struct Options
     double Translate_weight;//前端旋转和平移优化的权重
     double Front_ceres_weight;//前端旋转和平移优化的权重
     float ceres_max_time;
-    float ceres_max_step;//ceres最大迭代时间与步长 前端
+    uint16_t ceres_max_step;//ceres最大迭代时间与步长 前端
     double kSubpixelScale;//亚精度因子
 
-    float translate_insert_filter_value;
-    float rotation_insert_filter_value;
+    float translate_insert_filter_value;//平移多少就发布
+    float rotation_insert_filter_value;//旋转多少度就发布
     uint16_t insert_count_building_max;//前端活跃子图最多插入扫描数
 
     std::string Back_topicname= "back_publish_map"; //后端地图发布名称
-    std::string Front_topicname=    "Front_publish_map";//前端
+    std::string Front_topicname= "Front_publish_map";//前端
+
+/*----------------   后端参数    -------------------*/
+    uint8_t back_branch_depth; //分支定界图的深度
+    float back_brachmatch_window_linear; // 搜索窗口向一侧的延伸
+    float back_brachmatch_window_angle_step;  //搜索窗口的角度步长
+    float back_ceres_max_time;
+    uint16_t back_ceres_max_step;//ceres最大迭代时间与步长 后端
+    float back_submap_sample;// 后端子图的构建率
+    float back_nodescan_sample;//节点有多少个扫描点在地图以内就认为是有效的
+    float back_buildconstraint_distance;//子图中心和node相隔多远可以构建回环约束
 };
 }
 #endif

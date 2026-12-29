@@ -50,6 +50,7 @@ if(BUILD_TESTING)
 endif()
 
 add_library(scout_core 
+    src/branchmap.cpp 
     src/value_tables.cpp 
     src/compute.cpp
     src/submap.cpp

@@ -98,7 +98,7 @@ struct Options
     float laser_offset_x;//雷达相对于base_link的偏移
     float laser_offset_y;//雷达相对于base_link的偏移
     float laser_offset_angle;//雷达相对于base_link的偏移 我们是右手系逆时针为正
-    bool  laser_follow_clock;//雷达是顺时针还是逆时针 1(true)为逆时针
+    int8_t  laser_follow_clock;//雷达是顺时针还是逆时针 1(true)为逆时针
     float laser_start;//雷达是顺时针还是逆时针 1(true)为逆时针 设置扫描起步，比如如果是360°顺时针，这里就是2pi
     uint16_t laser_hz;//雷达扫描频率
     uint32_t point_cloud_size ;//360  //请在运行前确定 雷达单次扫描最大点云数

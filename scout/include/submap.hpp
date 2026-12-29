@@ -8,6 +8,7 @@
 #include <nav_msgs/msg/occupancy_grid.hpp>
 
 #include "compute.hpp"
+#include "settings.hpp"
 #include "base_struct.hpp"
 #include "submap.hpp" // 替换为实际头文件路径
 namespace scout
@@ -68,7 +69,7 @@ public:
 
    const uint16_t GetProbability_global(float x,float y);
 
-   uint16_t GetProbability_local(float x,float y);
+   const uint16_t GetProbability_local(float x,float y);
   void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points);
 
   void RayToRenewGrid(const Eigen::Vector2i& point_begin,
@@ -129,6 +130,9 @@ const {//@TODO试试双三次插值看看
    
     std::vector<Eigen::Vector2f> point_cloud_local;//防止反复申请 
 
+    std::vector<uint32_t> hit_points_renew;
+    std::vector<uint32_t> miss_points_renew; //制造数组防止重复申请空间
+
    const std::shared_ptr<std::vector<float>> uint15tofloat_table_;//uint16/2转float的表格
    const std::shared_ptr<std::vector<uint16_t>> odd_hit_table_; //odd命中更新表格
     const std::shared_ptr<std::vector<uint16_t>> odd_miss_table_; //odd空闲更新表格
@@ -144,8 +148,8 @@ class ActiveSubmaps2D
     >>& submap_data,std::shared_ptr<Front_map_publisher> front_map_publisher_node_0,std::shared_ptr<Front_map_publisher> front_map_publisher_node_1);
 
   void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points);
-   uint16_t GetProbability_global(float x,float y);
-   uint16_t GetProbability_local(float x,float y);
+   const uint16_t GetProbability_global(float x,float y) ;
+   const uint16_t GetProbability_local(float x,float y) ;
 
   inline Submap2D* GetActiveSubmapMatchingPtr()
   {
@@ -163,7 +167,9 @@ class ActiveSubmaps2D
     {
         submap.front_map_publisher_node_->PublishGrid();
     }
-    RCLCPP_INFO(front_map_publisher_node_0_->get_logger(),"已成功发布活跃地图\n");
+#if SCOUT_DEBUG_MODE
+    RCLCPP_INFO(GetActiveSubmapMatchingPtr()->front_map_publisher_node_->get_logger(),"已成功发布活跃地图");
+#endif
   }
   std::vector<Submap2D> submaps_; //两个map
   uint16_t scan_limit;

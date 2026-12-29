@@ -74,6 +74,7 @@ void grid2d::ApplyLookupTable(int x,int y,const std::shared_ptr<std::vector<uint
             cell_ = (*table)[probability_cells_[index]] ;//用odd进行更新
             cell_ = cell_ | kUpdateFlag;
             renew_point.emplace_back(index);
+            known_cells_box_.extend(Eigen::Vector2i(x,y));
         } 
     }
 }

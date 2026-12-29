@@ -1,5 +1,6 @@
-#include "imu.hpp"
 #include "compute.hpp"
+#include "imu.hpp"
+
 namespace  sense
 {
     //构造函数
@@ -12,29 +13,46 @@ Imu_node::Imu_node(std::string name,std::shared_ptr<boost::lockfree::spsc_queue<
 
 void Imu_node::imu_callback(const sensor_msgs::msg::Imu::SharedPtr& imu_data ) //ros2习惯写法
 {//话题回调函数   基于标准消息
-    quene_->push( ImuMsg(this->now(),imu_data->angular_velocity.z));//仅推入z轴数据
+    quene_->push( ImuMsg(imu_data->header.stamp,imu_data->angular_velocity.z));
+
 }
 
 odom_node::odom_node(std::string name,std::shared_ptr<boost::lockfree::spsc_queue<OdomMsg,boost::lockfree::capacity<50>>>quene ,std::string topic )
         :Node(name),quene_(quene)
 {
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+
     sub_ = this->create_subscription<nav_msgs::msg::Odometry>(topic,10,
     [this](nav_msgs::msg::Odometry::SharedPtr odom_data){this->odom_callback(odom_data);} ); //传入的回调函数必须是一个实例
 }
 
 void odom_node::odom_callback(const nav_msgs::msg::Odometry::SharedPtr& odom_data ) //ros2习惯写法
 {//话题回调函数   基于标准消息
-    quene_->push( OdomMsg(this->now(),Eigen::Vector2f(odom_data->pose.pose.position.x,odom_data->pose.pose.position.y),odom_data->pose.pose.orientation) );//推入里程计推导的位姿数据
+    const rclcpp::Time stamp(odom_data->header.stamp);
+
+    auto& pose = odom_data->pose.pose;
+    OdomMsg msg(stamp, Eigen::Vector2f(pose.position.x, pose.position.y), pose.orientation);
+    {
+        std::lock_guard<std::mutex> lock(odom_mutex_);
+        odom_msg_newest_ = msg;
+    }
+    quene_->push(msg);
 }
 
-void odom_node::publishMapToOdom(const OdomMsg& odom_msg,const scout::Pose_anglef& Pose_best_map) 
+void odom_node::publishMapToOdom(const scout::Pose_anglef& Pose_best_map) 
 {
     // 提取旋转 (Rotation) 并转为四元数
-    float yaw_odom = 2.0f * std::atan2(odom_msg.yaw_q.z, odom_msg.yaw_q.w); 
+    OdomMsg odom_msg_newest_temp;
+    {
+        std::lock_guard<std::mutex> lock(odom_mutex_);
+        if (!odom_msg_newest_) return;
+        odom_msg_newest_temp = *odom_msg_newest_;
+    }
+    float yaw_odom = 2.0f * std::atan2(odom_msg_newest_temp.yaw_q.z, odom_msg_newest_temp.yaw_q.w);
     
-    Eigen::Rotation2Df R(Pose_best_map.yaw - yaw_odom);
-    Eigen::Vector2f translation = Pose_best_map.pose - R*odom_msg.pose;
+    map_to_odom_yaw_ = Pose_best_map.yaw - yaw_odom;//即刻获取当前时间下的坐标系差值
+    Eigen::Rotation2Df R(map_to_odom_yaw_);
+    Eigen::Vector2f translation = Pose_best_map.pose - R*odom_msg_newest_temp.pose;
 
     Eigen::Quaternionf q(Eigen::AngleAxisf(Pose_best_map.yaw - yaw_odom, Eigen::Vector3f::UnitZ()));
     tf_map_to_odom_.transform.rotation.x = q.x();
@@ -43,7 +61,7 @@ void odom_node::publishMapToOdom(const OdomMsg& odom_msg,const scout::Pose_angle
     tf_map_to_odom_.transform.rotation.w = q.w();
 
     // 填充 Header 信息
-    tf_map_to_odom_.header.stamp = odom_msg.stamp;         // 时间戳（必须与传感器数据时间戳一致）
+    tf_map_to_odom_.header.stamp = odom_msg_newest_temp.stamp;         // 时间戳（必须与传感器数据时间戳一致）
     tf_map_to_odom_.header.frame_id = "map";      // 父坐标系
     tf_map_to_odom_.child_frame_id = "odom";      // 子坐标系
 
@@ -57,7 +75,10 @@ void odom_node::publishMapToOdom(const OdomMsg& odom_msg,const scout::Pose_angle
 
 pose_extrapolator::pose_extrapolator(rclcpp::executors::SingleThreadedExecutor::SharedPtr exec, scout::Options* options):
 exec_(exec),imu_trust_time_(options->imu_trust_time),odom_trust_time_(options->odom_trust_time),
-pose_trust_time_(options->pose_trust_time)
+pose_trust_time_(options->pose_trust_time),
+imu_time_newest_(0),imu_time_push_(0),
+angle_velocity_from_imu_(0),velocity_from_odom_(0,0),velocity_from_poses_(0,0),
+angle_velocity_from_poses_(0)
 {                                                       //@todo 解耦
 
 }
@@ -75,8 +96,7 @@ void pose_extrapolator::add_pose(Eigen::Vector2f &new_pose,float& angle, rclcpp:
     pose_data_.emplace_back(stamp,new_pose,angle);
     double time_now = stamp.seconds();
     imu_time_push_ = time_now;
-    odom_time_renew_ = time_now;
-    
+    odom_push_time_last = time_now;
     if(pose_data_.size()<=1)
     {//大概是第一次开始
         return;
@@ -90,94 +110,100 @@ void pose_extrapolator::add_pose(Eigen::Vector2f &new_pose,float& angle, rclcpp:
     double delta_time = (stamp- pose_data_.front().stamp).seconds(); 
     delta_time = delta_time > 1e-7 ? delta_time :1e-7;
     velocity_from_poses_= (new_pose -pose_data_.front().pose )/delta_time;
-    angle_velocity_from_poses_ = (angle - pose_data_.front().yaw)/delta_time;
-
-    while (angle_velocityer_->read_available()&& angle_velocityer_->front().stamp.seconds() < time_now)
-    {//计算角度     这里频繁的访问这个无锁队列性能会被拉低吗?                               这里不需要减去trust 陀螺仪高频性能好
-        angle_velocityer_->pop();
-    }
-    if(angle_velocityer_->read_available())
-    {
-        angle_velocity_from_imu_ = angle_velocityer_->front().angular_velocity;//耦合有点严重
-        imu_time_newest_ = angle_velocityer_->front().stamp.seconds();//陀螺仪最新时间
-    } 
-    while (odom_data_->read_available() && odom_data_->front().stamp.seconds() < time_now-odom_trust_time_)
-    {//计算速度
-        odom_data_->pop();//弹出非法位姿
-    }
+    angle_velocity_from_poses_ = compute::normalize_angle(angle - pose_data_.front().yaw)/delta_time;
 }
 
 //按时间进行姿态外推 不能倒着推
 void pose_extrapolator::extrapolator(const double& time_push,scout::Pose_anglef& pose_push)
 {//time:需要推进到的时间
-    double base_pose_time = pose_data_.back().stamp.seconds();//省一点时间 ?
-    if (base_pose_time > time_push || imu_time_push_ > time_push || odom_time_renew_ > time_push)
+    if (pose_data_.empty()) return;
+    double base_pose_time = pose_data_.back().stamp.seconds();//上一次最佳位姿的时间
+
+    if (base_pose_time > time_push || imu_time_push_ > time_push || odom_push_time_last>time_push)
     {//这种情况应该不会发生吧
        RCLCPP_ERROR(odom_node_->get_logger(),
      "外推错误 base=%.6f imu_push=%.6f odom_renew=%.6f target=%.6f",
-    base_pose_time, imu_time_push_, odom_time_renew_, time_push);//ERROR 报外推错误了 长时间静止概率发生 @TODO解决一下
+    base_pose_time, imu_time_push_, odom_push_time_last, time_push);//ERROR 报外推错误了 长时间静止概率发生 @TODO解决一下
+        pose_push.pose = pose_data_.back().pose;
+        pose_push.yaw = pose_data_.back().yaw;
         return;
     }
 
-    if(angle_velocityer_->read_available() || time_push< imu_trust_time_ + imu_time_newest_)
-    {//imu倾向于逐个推进
-        if(imu_time_newest_ > time_push)
-        {//还不可以继续外推
-            pose_push.yaw += std::abs(time_push - imu_time_push_)*angle_velocity_from_imu_ ;
-        } 
-        else
-        {//可以继续推进 time_new < time_push
-            while(angle_velocityer_->read_available()&&imu_time_newest_ < time_push)
-            {
-                pose_push.yaw += (imu_time_newest_ - imu_time_push_) * angle_velocity_from_imu_ ; //走完
-                imu_time_push_ = imu_time_newest_;
-                angle_velocityer_->pop();
-                if(angle_velocityer_->read_available())
-                {//如果还可以继续读
-                    imu_time_newest_ = angle_velocityer_->front().stamp.seconds();
-                    angle_velocity_from_imu_ = angle_velocityer_->front().angular_velocity;//更新角速度
-                }
-                else
-                {
-                    break;
-                }
-                
-            }
-            pose_push.yaw += (time_push - imu_time_push_) * angle_velocity_from_imu_ ;//走剩下的
+    //仅积分到这一束为止，将后续样本保留在队列中
+    sense::Imu_node::ImuMsg imu_msg;
+    while (angle_velocityer_->read_available() &&
+           angle_velocityer_->front().stamp.seconds() <= time_push)
+    {
+        //const auto sample = angle_velocityer_->front();
+        angle_velocityer_->pop(imu_msg);
+        const double msg_time = imu_msg.stamp.seconds();
+        if (msg_time < imu_time_newest_) continue; //防止发来的消息逆推 上一次的消息
+        if (msg_time > imu_time_push_)  //倒掉在最新位姿前面的数据
+        {
+            pose_push.yaw += (msg_time - imu_time_push_) *(imu_msg.angular_velocity + angle_velocity_from_imu_)/2.0;
+            imu_time_push_ = msg_time;
         }
+        imu_time_newest_ = msg_time;
+        angle_velocity_from_imu_ = imu_msg.angular_velocity;
+    }
+
     
-        imu_time_push_ = time_push;//有点屎
+    if (angle_velocityer_->read_available() && angle_velocityer_->front().stamp.seconds() > time_push)
+    {
+        const auto& next = angle_velocityer_->front();//下一个
+        const double dt = time_push - imu_time_push_;
+        const double remaining = next.stamp.seconds() - imu_time_push_;//还差多少时间到下一个
+        const float prev = angle_velocity_from_imu_;
+        angle_velocity_from_imu_ += (next.angular_velocity - prev) * (dt / remaining);
+        pose_push.yaw += dt * (prev + angle_velocity_from_imu_) * 0.5;//梯形积分
+    }
+    else if(time_push - imu_time_newest_ <= imu_trust_time_)
+    {
+        pose_push.yaw += (time_push - imu_time_push_) * angle_velocity_from_imu_;
     }
     else
     {
-        pose_push.yaw += angle_velocity_from_poses_ * std::abs(time_push - base_pose_time);//这里缺少数据直接用均匀角速度没问题
+        pose_push.yaw += (time_push - imu_time_push_) * angle_velocity_from_poses_;
     }
-    
 
-    if (time_push < odom_time_renew_+odom_trust_time_)
-    {//如果可直接外推   
-        pose_push.pose +=  velocity_from_odom_*(time_push - base_pose_time);
-        return;
+    imu_time_push_ = time_push;
+
+
+
+    Eigen::Vector2f velocity ;
+    if (time_push - odom_push_time_new <= odom_trust_time_ && has_odom_)
+    {   
+        velocity = Eigen::Rotation2Df(odom_node_->getMapToOdomAngle()) * velocity_from_odom_;
     }
-    else if(odom_data_->read_available() >= 2)
-    {//只要还有数据就证明odom仍在正常工作,偏向相信odom的数据  我们倾向于一帧只外推一次
+    else if(odom_data_->read_available())
+    {
+        if (has_odom_ ==false)
+        {
+            odom_msg_last = odom_data_->front();
+            has_odom_ = true;
+        }
 
-        odom_node::OdomMsg odom_old = odom_data_->front();
+        // 在多次扫描之间保留上一个里程计样本
         while (odom_data_->read_available() != 1)
-        {//计算速度 一口气推到底
-            odom_data_->pop();
+        {
+            odom_data_->pop();//直接推到底
         }
-        odom_data_->pop(odom_msg_last);//记录最新的数据
-        odom_time_renew_= odom_msg_last.stamp.seconds();//更新推进时间
-        double dt = odom_time_renew_ - odom_old.stamp.seconds();
-        velocity_from_odom_ = (odom_msg_last.pose - odom_old.pose) / (dt> 1e-7? dt:1e-7);//防止除0
+        odom_node::OdomMsg odom_msg;
+        odom_data_->pop(odom_msg);
 
-        pose_push.pose +=  velocity_from_odom_*(time_push - base_pose_time);
+        const double msg_time = odom_msg.stamp.seconds();
+        odom_push_time_new = msg_time;
+        velocity_from_odom_ = (odom_msg.pose - odom_msg_last.pose) / (msg_time - odom_msg_last.stamp.seconds() + 1e-6);
+        odom_msg_last = odom_msg;
+
+        velocity = Eigen::Rotation2Df(odom_node_->getMapToOdomAngle()) * velocity_from_odom_;
     }
     else
     {
-        pose_push.pose +=  velocity_from_poses_ *(time_push - base_pose_time);
+        velocity = velocity_from_poses_;
     }
+    pose_push.pose += velocity * (time_push - odom_push_time_last);
+    odom_push_time_last = time_push;
 }
 
 

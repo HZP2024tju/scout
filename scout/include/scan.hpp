@@ -61,9 +61,9 @@ private :
     ,std::vector<Eigen::Vector2f>&miss_points,std::vector<Eigen::Vector2f>& point_cloud);
 
     float compute_pointcloud_score(std::vector<Eigen::Vector2f>&point_cloud) ;
-    void scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vector2f>& point_cloud,float* range_arr,size_t& range_count);
+    void scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vector2f>& point_cloud,float* range_arr,size_t& range_count,std::vector<Eigen::Vector2f>& point_cloud_miss);
 
-    void scan_ceres_match(Pose_anglef& pose_origin, std::vector<Eigen::Vector2f>& point_cloud);
+    void scan_ceres_match(Pose_anglef& pose_origin, std::vector<Eigen::Vector2f>& point_cloud,std::vector<Eigen::Vector2f>& point_cloud_miss);
     
 
     const std::shared_ptr<Front_map_publisher> front_map_publisher_node_0 ; // 两个前端发布节点
@@ -74,14 +74,14 @@ private :
      float angle_min;                // 这一帧扫描的起始角度（弧度，通常是 -π 或 0）
      float angle_max;                // 这一帧扫描的结束角度（弧度，通常是 π 或 2π）
      float scan_time;                // 扫完一圈/一帧的总时间（秒）
-     float range_min;                // 传感器能测到的最小有效距离（米，比如 0.1）
-     float range_max;                // 传感器能测到的最大有效距离（米，比如 12.0）
+    const float range_min;                // 传感器能测到的最小有效距离（米，比如 0.1）这里由人设置
+    const float range_max;                // 传感器能测到的最大有效距离（米，比如 12.0）
      double time_increment;           // 相邻两个数据点之间的时间增量（秒）
      double angle_increment;          // 相邻两个数据点之间的角度增量（弧度）  上面都是由雷达传过来的，可变
     const float laser_offset_x;//雷达相对于base_link的偏移            我们规定右手系而且逆时针为正，逆时针扫描的情况下雷达一点是从0开始扫描,否则就从2pi开始反向扫描
     const float laser_offset_y;//雷达相对于base_link的偏移
     const float laser_offset_angle;//雷达相对于base_link行进方向的偏移 我们是右手系逆时针为正
-    const bool  laser_follow_clock;//雷达是顺时针还是逆时针 1(true)为逆时针
+    const int8_t  laser_follow_clock;//雷达是顺时针还是逆时针 1(true)为逆时针
     const float laser_start;//设置扫描起步，我们默认是从车头开始扫描 比如如果是360°顺时针，这里就是2pi  逆时针就是0
 
     bool scan_first=0;//扫描开启
@@ -89,12 +89,12 @@ private :
     const float angle_search_window;//粗扫的角度窗口 最高是360°
     const float linear_search_window;//粗扫的线性窗口
     const float search_step_linear;//线搜索步长 单位米
-    const double angle_cost_weight_;//一般取 10@TODO看看调参效果
-    const double translate_cost_weight_;//线性搜索惩罚权重 40
-    const double Front_ceres_weight;
+    const float angle_cost_weight_;//一般取 10@TODO看看调参效果
+    const float translate_cost_weight_;//线性搜索惩罚权重 40
+    const float Front_ceres_weight;
 
     const float ceres_max_time;
-    const float ceres_max_step;
+    const uint16_t ceres_max_step;
     const bool use_particle_scan;//使用粒子滤波
     const bool use_fix_pointcloud_with_imu;//使用去畸变
 
@@ -104,6 +104,8 @@ private :
     Options* options_;
     std::vector<Eigen::Vector2f> point_cloud_temp;//存储点云的中间数据 我们希望减少内存碎片
     uint32_t scan_node_count;
+
+    scout::Pose_anglef pose_best_last;//记录上一次的位姿来进行位姿滤波
 
     const  std::shared_ptr<std::vector<float>> uint15tofloat_table_;
 
@@ -184,8 +186,8 @@ class RotationDeltaCostFunctor2D
         return true;
     }
 private:
-    const float& wight_;
-    const float& angle_;
+    const float wight_;
+    const float angle_;
 };
 
 class TranslationDeltaCostFunctor2D
@@ -201,9 +203,9 @@ class TranslationDeltaCostFunctor2D
     return true;
   }
 private:
-    const float& wight_;
-    const float& x_;
-    const float& y_;
+    const float wight_;
+    const float x_;
+    const float y_;
 };
 
 

@@ -30,12 +30,15 @@ scan::scan(rclcpp::executors::SingleThreadedExecutor::SharedPtr exec,Options* op
  Front_ceres_weight(option->Front_ceres_weight),uint15tofloat_table_(uint15tofloat_table),translate_insert_filter_SquaredValue_(pow(option->translate_insert_filter_value,2)),
  rotation_insert_filter_value_(option->rotation_insert_filter_value),constraint_cloud_data_(constraint_cloud_data),node_data_(node_data),submap_data_(submap_data),
  resolution_(option->resolution),laser_follow_clock(option->laser_follow_clock),laser_start(option->laser_start),angle_search_window(option->angle_search_window),
- linear_search_window(option->linear_search_window),search_step_linear(option->search_step_linear),use_fix_pointcloud_with_imu(option->use_fix_pointcloud_with_imu)
+ linear_search_window(option->linear_search_window),search_step_linear(option->search_step_linear),use_fix_pointcloud_with_imu(option->use_fix_pointcloud_with_imu),
+ range_max(option->range_max),range_min(option->range_min)
 {
     scan_node_count=0;
     extrapolator_.use_imu_node();
     extrapolator_.use_odom_node();//@TODO这里要根据options设置
-    
+    pose_best_last.yaw=0;
+    pose_best_last.pose = Eigen::Vector2f(0,0);
+
     exec->add_node(front_map_publisher_node_1);
     exec->add_node(front_map_publisher_node_0);
 }
@@ -52,12 +55,12 @@ void scan::fix_pointcloud_with_imu(float* range_arr ,size_t& point_count, Pose_a
     float range;
 
     point_cloud.reserve(point_count);
-    float angle_step = pose_push.yaw + (laser_offset_angle +laser_start  -angle_min);//我们默认从0°开始扫描
-
+    float angle_step_offset = laser_offset_angle + laser_start + angle_min;//我们默认从0°开始扫描
+    float angle_step;
     for (size_t i = 0; i < point_count; ++i) 
     {
-        time_base += time_increment;//@TODO 有于基准是上一次的位姿 我们认为第一条射线是隔了一个时间段
-        extrapolator_.extrapolator(time_base,pose_push);//然后这里是外推出最新的位姿了
+        extrapolator_.extrapolator(time_base + i * time_increment, pose_push);//先按时间外推
+        angle_step = pose_push.yaw + angle_step_offset - laser_follow_clock * static_cast<double>(i) * angle_increment;
         
         range=range_arr[i];
         if(!std::isfinite(range) || range>range_max)
@@ -65,16 +68,10 @@ void scan::fix_pointcloud_with_imu(float* range_arr ,size_t& point_count, Pose_a
             miss_points.emplace_back(Eigen::Vector2f{pose_push.pose.x()+range_max*cos(angle_step),pose_push.pose.y()+range_max*sin(angle_step)});
             //我们选择使用这个数组来存未命中的点
         }
-        else if(range<range_min)
-        {                  
-            continue;//跳过
-        }
-        else
+        else if(range > range_min)
         {                  
             point_cloud.emplace_back(Eigen::Vector2f{pose_push.pose.x()+range*cos(angle_step),pose_push.pose.y()+range*sin(angle_step)});//全局坐标系下的点云
-        }
-
-        angle_step+=laser_follow_clock*angle_increment;
+        }   
     }
 }
 
@@ -97,19 +94,22 @@ float scan::compute_pointcloud_score(std::vector<Eigen::Vector2f>&point_cloud)
 }
 
 //依赖当前推断位姿和点云用窗口粗匹配 返回最优位姿
-void scan::scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vector2f>& point_cloud,float* range_arr,size_t& range_count)
+void scan::scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vector2f>& point_cloud,float* range_arr,size_t& range_count,std::vector<Eigen::Vector2f>& point_cloud_miss)
 {//@TODO再review一遍
   //首先按步长生成搜索空间
-    float max_scan_range = 9.f *options_->resolution* options_->resolution;//防止点云为空 3个格子距离的平方
+    if (point_cloud.empty())
+    {
+        return; // 保持里程计给出的 pose_origin
+    }
+    float max_scan_range = 3.f * resolution_;//防止点云为空 3个格子距离的平方
 
-    for (size_t i;i < range_count;++i)
+    for (size_t i=0;i < range_count;++i)
     {//看看最长的是哪个
-        if (std::isfinite(range_arr[i]))
+        if (std::isfinite(range_arr[i]) && range_arr[i] > range_min && range_arr[i] < range_max)
         {
             max_scan_range = std::max(range_arr[i], max_scan_range);
         }   
     }
-    max_scan_range = std::sqrt(max_scan_range);
 
     const double kSafetyMargin = 1. - 1e-3;//为了防止浮点误差漏掉格子 乘一个数  细节
     const double search_step_angle =  kSafetyMargin * 
@@ -167,7 +167,7 @@ void scan::scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vect
                 }
                 
                 score *= std::exp(-std::pow((std::hypot(current_pose_x-pose_origin.pose.x(), current_pose_y-pose_origin.pose.y()) * translate_cost_weight_+
-                            std::abs(delta_yaw) * angle_cost_weight_),2))/ static_cast<float>(point_cloud.size());;//乘一个惩罚系数，距离原始位姿越远越需要惩罚@TODO hypot和pow运行较慢待测试
+                            std::abs(delta_yaw) * angle_cost_weight_),2))/ static_cast<float>(point_cloud.size()+1e-5);;//乘一个惩罚系数，距离原始位姿越远越需要惩罚@TODO hypot和pow运行较慢待测试
                                
                 if (score > score_result[thread_num].score)
                 {//确定最佳位姿
@@ -185,11 +185,15 @@ void scan::scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vect
     float best_score=0;
     for (size_t i = 0; i < score_result.size(); ++i)
     {
-        if (score_result[i].score > best_score)
-        {
+        if (score_result[i].score > best_score )
+        {//
             best_score = score_result[i].score ;
             index_best_thread = i;
         }
+    }
+    if (best_score==0)
+    {
+        return; //不进行任何变换
     }
     
     //下面计算旋转的点云
@@ -204,18 +208,32 @@ void scan::scan_particle_match(Pose_anglef& pose_origin, std::vector<Eigen::Vect
         point_dx = point_cloud[k].x() - pose_origin.pose.x();
         point_dy = point_cloud[k].y() - pose_origin.pose.y(); 
         // 旋转后
-        point_cloud[k] =  Eigen::Vector2f{score_result[index_best_thread].pose.pose.x() + point_dx * cos_d - point_dy * sin_d,
-                                          score_result[index_best_thread].pose.pose.y() + point_dx * sin_d + point_dy * cos_d};
+        point_cloud[k][0] =  score_result[index_best_thread].pose.pose.x() + point_dx * cos_d - point_dy * sin_d;           
+        point_cloud[k][1] =  score_result[index_best_thread].pose.pose.y() + point_dx * sin_d + point_dy * cos_d;
     }
+
+    for (size_t k = 0; k < point_cloud_miss.size(); ++k)
+    {//对点云进行变换
+        point_dx = point_cloud_miss[k].x() - pose_origin.pose.x();
+        point_dy = point_cloud_miss[k].y() - pose_origin.pose.y(); 
+        // 旋转后
+        point_cloud_miss[k][0] =  score_result[index_best_thread].pose.pose.x() + point_dx * cos_d - point_dy * sin_d;           
+        point_cloud_miss[k][1] =  score_result[index_best_thread].pose.pose.y() + point_dx * sin_d + point_dy * cos_d;
+    }
+    
     pose_origin = score_result[index_best_thread].pose;
 }//void
 
-void scan::scan_ceres_match(Pose_anglef& pose_origin,std::vector<Eigen::Vector2f>& point_cloud)//ceres求解最优位姿
+void scan::scan_ceres_match(Pose_anglef& pose_origin,std::vector<Eigen::Vector2f>& point_cloud,std::vector<Eigen::Vector2f>& point_cloud_miss)//ceres求解最优位姿
 {
+    if (point_cloud.empty())
+    {
+        return; // 保持里程计给出的 pose_origin
+    }
     ceres::Problem problem;
     double pose_ceres[3] = {pose_origin.pose.x(),pose_origin.pose.y(),pose_origin.yaw};
     problem.AddResidualBlock(new ceres::AutoDiffCostFunction<Front_Cost_Function2D,ceres::DYNAMIC ,3>(
-new Front_Cost_Function2D(active_submaps_.GetActiveSubmapMatchingPtr (), point_cloud, pose_origin,Front_ceres_weight/static_cast<double>(std::sqrt(point_cloud.size())))
+new Front_Cost_Function2D(active_submaps_.GetActiveSubmapMatchingPtr (), point_cloud, pose_origin,Front_ceres_weight/static_cast<double>(std::sqrt(point_cloud.size() + 1e-5)))
       ,point_cloud.size())
       ,nullptr,pose_ceres );
     
@@ -247,6 +265,11 @@ new Front_Cost_Function2D(active_submaps_.GetActiveSubmapMatchingPtr (), point_c
         point_cloud[i] = rotation*(point_cloud[i] - pose_origin.pose) + pose_best;//@TODO 来点xsimd
     }
     
+    for (uint32_t i = 0; i < point_cloud_miss.size(); ++i)
+    {//转为最优位姿下的全局点云
+        point_cloud_miss[i] = rotation*(point_cloud_miss[i] - pose_origin.pose) + pose_best;
+    }
+
     pose_origin.pose.x() = static_cast<float>(pose_ceres[0]);
     pose_origin.pose.y() = static_cast<float>(pose_ceres[1]);
     pose_origin.yaw      = static_cast<float>(pose_ceres[2]);
@@ -259,8 +282,8 @@ void scan::scan_build_front()
     {//没数据就返回
         return;
     }
-    RCLCPP_INFO( front_map_publisher_node_0->get_logger(),"收到扫描\n");
-    scout::Pose_anglef pose_best_last;
+    //RCLCPP_INFO( front_map_publisher_node_0->get_logger(),"收到扫描\n");
+    
     scout::Pose_anglef pose_push_temp;
     sensor_msgs::msg::LaserScan::SharedPtr current_scan;
     float* range_arr;
@@ -275,9 +298,8 @@ void scan::scan_build_front()
         angle_min = point_cloud_data_->front()->angle_min;                // 这一帧扫描的起始角度（弧度，通常是 -π 或 0）一般都认为是0吧 这个待测 我们将这个作为修正量
         angle_max = point_cloud_data_->front()->angle_max;  
         scan_time = point_cloud_data_->front()->scan_time; 
-        range_min = point_cloud_data_->front()->range_min; 
-        range_max = point_cloud_data_->front()->range_max; 
-        extrapolator_.add_pose(pose_push_temp.pose,pose_push_temp.yaw,front_map_publisher_node_0->now());//先推0，0进去
+        extrapolator_.add_pose(pose_push_temp.pose, pose_push_temp.yaw,
+                               rclcpp::Time(point_cloud_data_->front()->header.stamp));
         scan_first=1;
     }
     else
@@ -285,22 +307,24 @@ void scan::scan_build_front()
         angle_min = point_cloud_data_->front()->angle_min;                // 这一帧扫描的起始角度（弧度，通常是 -π 或 0）一般都认为是0吧 这个待测 我们将这个作为修正量
         angle_max = point_cloud_data_->front()->angle_max;  
         scan_time = point_cloud_data_->front()->scan_time; 
-        range_min = point_cloud_data_->front()->range_min; 
-        range_max = point_cloud_data_->front()->range_max; //按msg更新
 
         pose_push_temp.pose =extrapolator_.pose_data_.back().pose;
         pose_push_temp.yaw  =extrapolator_.pose_data_.back().yaw;
-        pose_best_last = pose_push_temp;
     }
    
     while (point_cloud_data_->pop(current_scan)) 
     {//取出数据 直到没有为止
         time_increment=current_scan->time_increment;//看看本次点间隔多久
         angle_increment=current_scan->angle_increment;
-        time_push_temp=front_map_publisher_node_0->now().seconds();
+        const rclcpp::Time scan_start(current_scan->header.stamp);
+        time_push_temp = scan_start.seconds();
+        angle_min = current_scan->angle_min;
         
         range_arr = current_scan->ranges.data();
         point_count = current_scan->ranges.size();//数据
+        if (point_count == 0) continue;
+        const auto scan_end = scan_start + rclcpp::Duration::from_seconds((point_count - 1) * time_increment);
+        if (scan_end < extrapolator_.pose_data_.back().stamp) continue;//排除旧扫描
         miss_point.reserve(point_count);
         point_cloud_temp.reserve(point_count);
         //下面进行去畸变    同时会将pose推到最新
@@ -310,7 +334,7 @@ void scan::scan_build_front()
         }
         else
         {//直接将最后一个点作为此时的位姿 一般是测试的时候才会这么做
-            time_push_temp += time_increment*point_count;
+            time_push_temp = scan_end.seconds();
             extrapolator_.extrapolator(time_push_temp,pose_push_temp);//然后这里是外推出最新的位姿了
 
             float range;
@@ -331,7 +355,7 @@ void scan::scan_build_front()
                 {
                     point_cloud_temp.emplace_back(Eigen::Vector2f{pose_push_temp.pose.x()+range*cos(angle_step),pose_push_temp.pose.y()+range*sin(angle_step)});
                 }
-                angle_step+= laser_follow_clock*angle_increment;
+                angle_step+= -laser_follow_clock*angle_increment;
             }
         }
 
@@ -347,9 +371,9 @@ void scan::scan_build_front()
         {//已经有子图了 那就匹配
             if (use_particle_scan)
             {//是否启用多粒子粗匹配
-                scan_particle_match(pose_push_temp,point_cloud_temp,range_arr,point_count);//将pose_push_temp变为粗扫后的位姿
+                scan_particle_match(pose_push_temp,point_cloud_temp,range_arr,point_count,miss_point);//将pose_push_temp变为粗扫后的位姿
             }   
-            scan_ceres_match(pose_push_temp,point_cloud_temp);//ceres求解最优位姿
+            scan_ceres_match(pose_push_temp,point_cloud_temp,miss_point);//ceres求解最优位姿
 
             //修正步：发布map -> odom的变换 万一客户端还没启动map节点怎么办？我们是把后端数据交给客户端发布的来节省开销，前端我们自己发布
             publishMapToOdom(pose_push_temp);
@@ -368,17 +392,21 @@ void scan::scan_build_front()
         { 
             //转为子图局部点云后插入子图
             active_submaps_.insert(pose_push_temp,point_cloud_temp,miss_point);//插入子图
+            pose_best_last = pose_push_temp;//仅在插入时更新上一次的位姿
 
-            constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束//在插入之前获取id    
+           // constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束//在插入之前获取id   
+ 
         }
-        else if( (pose_best_last.pose - pose_push_temp.pose).squaredNorm() > translate_insert_filter_SquaredValue_) 
+        else if( ((pose_best_last.pose - pose_push_temp.pose).squaredNorm() > translate_insert_filter_SquaredValue_) || (std::abs(compute::normalize_angle(pose_best_last.yaw-pose_push_temp.yaw)) >= rotation_insert_filter_value_) ) 
         { //运动滤波  如果是刚开始也不需要进行运动滤波
             if (active_submaps_.submaps_.size() <= 1)
-            {
-                constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+            {//只有一张子图就别推入约束了
+              //  constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
             }
             else
             { //这里1进2的时候可能会漏一条约束，不过其实无关紧要@TODO
+                node_data_->push(std::make_shared<node_scan>(pose_push_temp,scan_node_count,std::move(point_cloud_local)));
+                ++scan_node_count;
                 constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
                 constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[1].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
             }
@@ -386,17 +414,15 @@ void scan::scan_build_front()
             //转为子图局部点云后插入子图
             active_submaps_.insert(pose_push_temp,point_cloud_temp,miss_point);//插入子图
             //向姿态外推器推入当前位姿
+            pose_best_last = pose_push_temp;
         }
-        extrapolator_.add_pose(pose_push_temp.pose,pose_push_temp.yaw,front_map_publisher_node_0->now());
+        if (scan_end > extrapolator_.pose_data_.back().stamp)
+            extrapolator_.add_pose(pose_push_temp.pose, pose_push_temp.yaw, scan_end);//检查时间
 
         //向后端传输节点与前端约束 扫描是相对于扫描位姿的局部点云
-        node_data_->push(std::make_shared<node_scan>(pose_push_temp,scan_node_count,std::move(point_cloud_local)));
-
         //发布前端地图
         active_submaps_.Publish_active_map();
-
-        ++scan_node_count;
-        pose_best_last = pose_push_temp;
+    
         point_cloud_temp.clear();
         miss_point.clear();
     }//while

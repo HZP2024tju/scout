@@ -93,21 +93,18 @@ private:
 
         for (auto& submap : msg->submaps)
         {
-            Eigen::Vector2f submap_origin(submap.x,submap.y);
-
-            Eigen::Vector2f submap_offset((std::abs(submap.lenth * cos(submap.yaw))+std::abs(submap.width*sin(submap.yaw)))/2.0,
-                                        (std::abs(submap.lenth * sin(submap.yaw))+std::abs(submap.width*cos(submap.yaw)))/2.0);
-            Eigen::Vector2f submap_min_world =submap_origin - submap_offset* submap.resolution ;//计算正确的最小边界点
-
-            Eigen::Vector2i submap_min(fast_floor((submap_min_world.x())*inv_resolution_),
-                                    fast_floor((submap_min_world.y())*inv_resolution_));//切换为原点为0，0栅格下的点
-
-            Eigen::Vector2f submap_max_world =submap_origin + submap_offset* submap.resolution ;//计算正确的最小边界点
-
-            Eigen::Vector2i submap_max(fast_floor((submap_max_world.x())*inv_resolution_),
-                                    fast_floor((submap_max_world.y())*inv_resolution_));//切换为原点为0，0栅格下的点
-            current_box.extend(submap_min);
-            current_box.extend(submap_max);//按子图扩增
+            double resolution = submap.resolution;            
+            Eigen::Rotation2Dd R(submap.yaw);
+            double W = submap.lenth * resolution;   // 米
+            double H = submap.width * resolution;   // 米
+            for (double cx : {0.0, W})
+                for (double cy : {0.0, H})
+                {
+                    Eigen::Vector2d corner = Eigen::Vector2d(submap.x, submap.y) + R * Eigen::Vector2d((submap.min_grid_x*resolution + cx), (submap.min_grid_y*resolution + cy));
+                    current_box.extend(Eigen::Vector2i(
+                        fast_floor(corner.x() * inv_resolution_),
+                        fast_floor(corner.y() * inv_resolution_)));
+                }
         }
         
         boost::mutex::scoped_lock lock(map_mutex_);
@@ -124,16 +121,16 @@ private:
 
             for (size_t i = 0; i < submap.data.size(); ++i)
             {
-                Eigen::Vector2f point_world =((R* (Eigen::Vector2i{ (i % submap.lenth) + submap.min_grid_x, submap.min_grid_y - (i/submap.lenth)-1+submap.width}.cast<float>() * submap.resolution)
+                Eigen::Vector2f point_world =((R* (Eigen::Vector2i{ static_cast<int32_t>(i % submap.lenth) + submap.min_grid_x, submap.min_grid_y + i/submap.lenth}.cast<float>() * submap.resolution)
                                             +   submap_origin) * inv_resolution_);//先计算相对坐标然后换为世界坐标最后转为我们的栅格
                 Eigen::Vector2i point_grid(fast_floor(point_world.x()),fast_floor(point_world.y()));
                 if(max_grid_box_.contains(point_grid))
                 {//以防万一再检查一次
                     point_grid -= min_cell;
-                    map_.data[point_grid.x() + point_grid.y()*lenth_ ] = submap.data[i];//更新点 这里肯定会被反复更新，正好就拿最新的map作为数据了
+                    if(submap.data[i] != -1)
+                    map_.data[point_grid.x() + point_grid.y()*lenth_ ] = submap.data[i];//更新点 这里肯定会被反复更新，正好就拿最新的map作为数据了 完全相信后端
                 }
             }
-            
         }
 
         //发布地图

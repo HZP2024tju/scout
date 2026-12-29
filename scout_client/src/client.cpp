@@ -3,7 +3,7 @@ namespace scout
 {
 scout_client_node::scout_client_node(client_options* options,std::string Sub_topicname,std::string Pub_topicname) : Node("client")
 {
-    auto qos = rclcpp::QoS(10).transient_local();
+    auto qos = rclcpp::QoS(1).transient_local();
     pub_ = this->create_publisher<nav_msgs::msg::OccupancyGrid>(Pub_topicname, qos);//@TODO QOS能保留10条数据吗
 
     sub_ = this->create_subscription<scout_msg::msg::SubmapList>(Sub_topicname,qos,
@@ -66,10 +66,10 @@ void scout_client_node::check_and_insert_front_msg()
 
         Eigen::Vector2d submap_origin(msg->info.origin.position.x, msg->info.origin.position.y);//左下角
 
+        Eigen::AlignedBox2i current_box;
+        
         double W = msg->info.width  * resolution;   // 米
         double H = msg->info.height * resolution;   // 米
-
-        Eigen::AlignedBox2i current_box;
         for (double cx : {0.0, W})
             for (double cy : {0.0, H})
             {
@@ -84,17 +84,21 @@ void scout_client_node::check_and_insert_front_msg()
             msg_grid_extend(current_box);
         }
 
+        uint32_t width =  msg->info.width;
         for (size_t i = 0; i < msg->data.size(); ++i)
         {
-            Eigen::Vector2d point_world=  ((R* Eigen::Vector2d{ (i % msg->info.width)*resolution,i/msg->info.width*resolution})
-                                        +  submap_origin) * inv_resolution_ ;//先计算相对坐标然后换为世界坐标最后转为我们的栅格
-            Eigen::Vector2i point_grid(fast_floor(point_world.x()),fast_floor(point_world.y()));
-            if (msg->data[i] != -1 && max_grid_box_.contains(point_grid))
+            if(msg->data[i] != -1)
             {
-                point_grid -= min_cell;
-                int8_t& cell = map_.data[point_grid.x() + point_grid.y()*lenth_];
-                if (msg->data[i] > 0 || cell < 0)   // 占据总是写；空闲只写进未知格(-1)
-                    cell = msg->data[i];
+                Eigen::Vector2d point_world=  ((R* Eigen::Vector2d{ (i % width)*resolution,i/width*resolution})
+                                        +  submap_origin) * inv_resolution_ ;//先计算相对坐标然后换为世界坐标最后转为我们的栅格
+                Eigen::Vector2i point_grid(fast_floor(point_world.x()),fast_floor(point_world.y()));
+                if ( max_grid_box_.contains(point_grid))
+                {
+                    point_grid -= min_cell;
+                    int8_t& cell = map_.data[point_grid.x() + point_grid.y() * lenth_]; //把栅格坐标换为map坐标
+                    if (msg->data[i] >= 0 )   //只写占据不写未知
+                        cell = msg->data[i];
+                }
             }
         }
         RCLCPP_INFO(this->get_logger(),"已收到前端map");
