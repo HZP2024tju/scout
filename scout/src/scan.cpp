@@ -384,7 +384,7 @@ void scan::scan_build_front()
         point_cloud_local.reserve(point_cloud_temp.size());//仅拷贝有效点 
         for (size_t i = 0; i < point_cloud_temp.size(); ++i)
         {
-            point_cloud_local.emplace_back( R_node_inv*(point_cloud_temp[i] - pose_push_temp.pose) );//转为节点局部点云
+            point_cloud_local.emplace_back( R_node_inv*(point_cloud_temp[i] - pose_push_temp.pose) );//命中点转为节点局部点云
         } 
 
         //插入使用局部点云
@@ -400,17 +400,20 @@ void scan::scan_build_front()
         else if( ((pose_best_last.pose - pose_push_temp.pose).squaredNorm() > translate_insert_filter_SquaredValue_) || (std::abs(compute::normalize_angle(pose_best_last.yaw-pose_push_temp.yaw)) >= rotation_insert_filter_value_) ) 
         { //运动滤波  如果是刚开始也不需要进行运动滤波
             if (active_submaps_.submaps_.size() <= 1)
-            {//只有一张子图就别推入约束了
-              //  constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+            {
+                constraint_cloud_data_->push(constraint{active_submaps_.submaps_[0].Get_world2localPose(pose_push_temp) ,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+                node_data_->push(std::make_shared<node_scan>(pose_push_temp,scan_node_count,std::move(point_cloud_local),0,0 ));//给节点的是局部点云
             }
             else
             { //这里1进2的时候可能会漏一条约束，不过其实无关紧要@TODO
-                node_data_->push(std::make_shared<node_scan>(pose_push_temp,scan_node_count,std::move(point_cloud_local)));
-                ++scan_node_count;
-                constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
-                constraint_cloud_data_->push(constraint{pose_push_temp,active_submaps_.submaps_[1].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+                constraint_cloud_data_->push(constraint{active_submaps_.submaps_[0].Get_world2localPose(pose_push_temp),active_submaps_.submaps_[0].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+                constraint_cloud_data_->push(constraint{active_submaps_.submaps_[1].Get_world2localPose(pose_push_temp),active_submaps_.submaps_[1].id,scan_node_count,constraint::Tag::FRONT_SUBMAP});//前端约束
+                //为了方便后续进行图优化，这里我们约定存入节点对子图的相对位姿
+                node_data_->push(std::make_shared<node_scan>(pose_push_temp,scan_node_count,std::move(point_cloud_local), active_submaps_.GetActiveSubmapMatchingPtr()->id,active_submaps_.GetActiveSubmapbuildingPtr()->id));//给节点的是局部点云
             }
-            
+
+            ++scan_node_count;
+
             //转为子图局部点云后插入子图
             active_submaps_.insert(pose_push_temp,point_cloud_temp,miss_point);//插入子图
             //向姿态外推器推入当前位姿

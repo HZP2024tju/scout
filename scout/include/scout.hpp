@@ -90,7 +90,7 @@ private:
     
     scan scaner{exec_, options_, uint15tofloat_table_,
                 constraint_cloud_data_, node_data_, submap_data_};
-    graph::optimizen_builder back_builder{exec_, options_,
+    graph::optimizen_builder back_builder{exec_, options_,uint15tofloat_table_,
                 constraint_cloud_data_, node_data_, submap_data_};
 
 };

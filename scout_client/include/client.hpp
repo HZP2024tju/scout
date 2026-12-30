@@ -2,7 +2,7 @@
 #define _CLIENT_HPP_
 
 #include "rclcpp/rclcpp.hpp"
-#include <memory>
+#include <algorithm>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include "Eigen/Dense"
 #include <memory>
@@ -114,6 +114,7 @@ private:
         }
 
         //按子图表更新地图
+        std::fill(map_.data.begin(), map_.data.end(), -1);//首先情况地图
         for(auto& submap : msg->submaps)
         {
             Eigen::Rotation2Df R(submap.yaw);
@@ -121,13 +122,13 @@ private:
 
             for (size_t i = 0; i < submap.data.size(); ++i)
             {
-                Eigen::Vector2f point_world =((R* (Eigen::Vector2i{ static_cast<int32_t>(i % submap.lenth) + submap.min_grid_x, submap.min_grid_y + i/submap.lenth}.cast<float>() * submap.resolution)
+                Eigen::Vector2f point_world =((R* (Eigen::Vector2i{ static_cast<int32_t>(i % submap.lenth) + submap.min_grid_x, submap.min_grid_y + static_cast<int32_t>(i/submap.lenth)}.cast<float>() * submap.resolution)
                                             +   submap_origin) * inv_resolution_);//先计算相对坐标然后换为世界坐标最后转为我们的栅格
                 Eigen::Vector2i point_grid(fast_floor(point_world.x()),fast_floor(point_world.y()));
                 if(max_grid_box_.contains(point_grid))
                 {//以防万一再检查一次
                     point_grid -= min_cell;
-                    if(submap.data[i] != -1)
+                    if(submap.data[i] != -1) //未知格子就不必更新了
                     map_.data[point_grid.x() + point_grid.y()*lenth_ ] = submap.data[i];//更新点 这里肯定会被反复更新，正好就拿最新的map作为数据了 完全相信后端
                 }
             }

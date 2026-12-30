@@ -12,7 +12,7 @@ Submap2D::Submap2D(const Pose_anglef& world_origin,const std::shared_ptr<std::ve
     cos_yaw_(std::cos(world_origin.yaw)),
     sin_yaw_(std::sin(world_origin.yaw)),
     inv_resolution_(1.0f / option->resolution),
-    odd_hit_table_(odd_hit_table),odd_miss_table_(odd_miss_table),id(id),front_map_publisher_node_(front_map_publisher_node)
+    odd_hit_table_(odd_hit_table),odd_miss_table_(odd_miss_table),id(id),front_map_publisher_node_(front_map_publisher_node),R_World2Submap(-world_origin.yaw)
 {
     front_map_publisher_node->ResetBySubmap(this);//我们希望在构建时就直接进行发布节点的注入与重置;
 };

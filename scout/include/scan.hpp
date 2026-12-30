@@ -4,8 +4,6 @@
 #include "boost/lockfree/spsc_queue.hpp"
 #include "Eigen/Dense"
 #include <memory>
-#include "ceres/ceres.h"
-#include "ceres/jet.h"
 #include <tf2_ros/transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2/LinearMath/Quaternion.h>
@@ -138,8 +136,9 @@ private :
 };
 
 
-class Front_Cost_Function2D {
- public:
+class Front_Cost_Function2D 
+{ //前端点云代价函数
+public:
 Front_Cost_Function2D(const Submap2D* submap,
                     const std::vector<Eigen::Vector2f>& global_point_cloud,const Pose_anglef& pose_origin,double weight);//这里我们选择使用子图传过来grid
 
@@ -171,42 +170,7 @@ bool operator()(const T* const pose, T* residual) const
   const Pose_anglef& pose_origin_;
   const double weight_;
 };
-              //自动选用了动态    默认为QR求解        @TODO从自定的块中获取
-
-class RotationDeltaCostFunctor2D
-{
- public:
-    RotationDeltaCostFunctor2D(float& angle_origin,const float& wight) : wight_(wight),angle_(angle_origin)
-    {};
-
-  template <typename T>
-  bool operator()(const T* const pose, T* residual) const
-    {
-        residual[0] = T(wight_) * (pose[2] - T(angle_));
-        return true;
-    }
-private:
-    const float wight_;
-    const float angle_;
-};
-
-class TranslationDeltaCostFunctor2D
-{
- public:
-    TranslationDeltaCostFunctor2D(float& x,float& y,const float& wight) : wight_(wight),x_(x),y_(y)
-    {};
-
-   template <typename T>
-  bool operator()(const T* const pose, T* residual) const {
-    residual[0] = T(wight_) * (pose[0] - T(x_));
-    residual[1] = T(wight_) * (pose[1] - T(y_));
-    return true;
-  }
-private:
-    const float wight_;
-    const float x_;
-    const float y_;
-};
+//自动选用了动态    默认为QR求解        @TODO从自定的块中获取
 
 
 }//namespace

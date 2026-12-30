@@ -3,7 +3,6 @@
 #include <memory>
 #include <Eigen/Dense>
 #include "grid2d.hpp"
-#include "ceres/jet.h"
 #include "boost/lockfree/spsc_queue.hpp"
 #include <nav_msgs/msg/occupancy_grid.hpp>
 
@@ -15,11 +14,6 @@ namespace scout
 {
 class Submap2D;//向前声明
 
-// 辅助：取 Jet/double 的数值部分
-template <typename S>
-inline double scalar_part(const S& v) { return static_cast<double>(v); }
-template <typename S, int N>
-inline float scalar_part(const ceres::Jet<S, N>& v) { return static_cast<double>(v.a); }
 
 //前端活跃子图发布节点  请声明为sharedptr  活跃子图建立时向下传递
 class Front_map_publisher : public rclcpp::Node 
@@ -60,31 +54,38 @@ private:
 
 class Submap2D
 {
-    //子图
+    //前端子图
 public:
     Submap2D(const Pose_anglef& world_origin,const std::shared_ptr<std::vector<float>> uint15tofloat_table,
     const std::shared_ptr<std::vector<uint16_t>> odd_hit_table,
-  const std::shared_ptr<std::vector<uint16_t>> odd_miss_table,uint32_t id ,std::shared_ptr<Front_map_publisher> front_map_publisher_node,
-  const Options* option);   //起始世界位姿       转换表    设置   
+    const std::shared_ptr<std::vector<uint16_t>> odd_miss_table,uint32_t id ,std::shared_ptr<Front_map_publisher> front_map_publisher_node,
+    const Options* option);   //起始世界位姿       转换表    设置   
 
-   const uint16_t GetProbability_global(float x,float y);
+    const uint16_t GetProbability_global(float x,float y);
 
-   const uint16_t GetProbability_local(float x,float y);
-  void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points);
+    const uint16_t GetProbability_local(float x,float y);
 
-  void RayToRenewGrid(const Eigen::Vector2i& point_begin,
-                              const Eigen::Vector2i& point_end,
-                            std::shared_ptr<std::vector<uint16_t>>table,std::vector<uint32_t>& renew_point,const double& inv_kSubpixelScale_);
+    inline Pose_anglef Get_world2localPose(Pose_anglef& node_pose)
+    {
+      return Pose_anglef(R_World2Submap * (node_pose.pose - Pose_origin.pose),node_pose.yaw - Pose_origin.yaw);
+    }
 
-  void Reset(const Pose_anglef& world_origin,uint16_t id_in)
-  { 
-    grid_.Reset(option_->submap_lenth * inv_resolution_,option_->submap_wide * inv_resolution_) ;
-    cos_yaw_=std::cos(world_origin.yaw);
-    sin_yaw_=std::sin(world_origin.yaw);
-    id = id_in;
-    Pose_origin = world_origin;
-    front_map_publisher_node_->ResetBySubmap(this); //重置发布地图数据
-  }
+    void insert(Pose_anglef& pose_best_global,std::vector<Eigen::Vector2f>& point_cloud_global,const std::vector<Eigen::Vector2f>& miss_points);
+
+    void RayToRenewGrid(const Eigen::Vector2i& point_begin,
+                                const Eigen::Vector2i& point_end,
+                              std::shared_ptr<std::vector<uint16_t>>table,std::vector<uint32_t>& renew_point,const double& inv_kSubpixelScale_);
+
+    void Reset(const Pose_anglef& world_origin,uint16_t id_in)
+    { 
+      grid_.Reset(option_->submap_lenth * inv_resolution_,option_->submap_wide * inv_resolution_) ;
+      cos_yaw_=std::cos(world_origin.yaw);
+      sin_yaw_=std::sin(world_origin.yaw);
+      R_World2Submap = Eigen::Rotation2Df(-world_origin.yaw);
+      id = id_in;
+      Pose_origin = world_origin;
+      front_map_publisher_node_->ResetBySubmap(this); //重置发布地图数据
+    }
                             
 template <typename T> //用local点云获取数据
 inline T GetlocalLinearFloatProbability(T x,T y)//使用双线性插值获取可微概率 ceres用
@@ -120,21 +121,23 @@ const {//@TODO试试双三次插值看看
   const float inv_resolution_;//分辨率的逆 如 1.0/0.05
   const float resolution_;
   std::shared_ptr<Front_map_publisher> front_map_publisher_node_;//分配的发布节点
+  
  private:
    
-   const Options* option_;
-   const double kSubpixelScale_;//亚精度因子
-   // 初始化时算好，后续永不改变
+    const Options* option_;
+    const double kSubpixelScale_;//亚精度因子
+     // 初始化时算好，后续永不改变
     float cos_yaw_;
-    float sin_yaw_ ;
-   
+    float sin_yaw_;
+    Eigen::Rotation2Df R_World2Submap;//前端子图的位姿不会变 这里static就行
+
     std::vector<Eigen::Vector2f> point_cloud_local;//防止反复申请 
 
     std::vector<uint32_t> hit_points_renew;
     std::vector<uint32_t> miss_points_renew; //制造数组防止重复申请空间
 
-   const std::shared_ptr<std::vector<float>> uint15tofloat_table_;//uint16/2转float的表格
-   const std::shared_ptr<std::vector<uint16_t>> odd_hit_table_; //odd命中更新表格
+    const std::shared_ptr<std::vector<float>> uint15tofloat_table_;//uint16/2转float的表格
+    const std::shared_ptr<std::vector<uint16_t>> odd_hit_table_; //odd命中更新表格
     const std::shared_ptr<std::vector<uint16_t>> odd_miss_table_; //odd空闲更新表格
 };
 

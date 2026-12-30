@@ -60,6 +60,24 @@ int main(int argc,char**argv)
 
     option_main.use_fix_pointcloud_with_imu = 1;
 
+    option_main.back_branch_depth = 7;                 // 分支定界深度 (2D 默认 7；3D 默认 8)
+    option_main.back_brachmatch_window_linear = 7.0f;  // 线性搜索窗口 (m)，向一侧延伸的搜索距离
+    option_main.back_brachmatch_window_angle_step = 0.1f; // 角度搜索步长 (rad)，约 5.7°
+    option_main.back_brachmatch_score_min = 0.55f;     // 分支定界最低匹配分数 (constraint_builder.min_score)
+
+    option_main.back_ceres_max_time = 2.f;            // 后端 Ceres 单次求解最大时间 (s)，防止长时间阻塞 这里可以久一点
+    option_main.back_ceres_max_step = 20;              // 后端 Ceres 最大迭代步数 (max_num_iterations)
+    option_main.back_ceres_fix_local_step = 15;
+    option_main.back_ceres_fix_local_time = 0.08;
+
+    option_main.back_Rotation_weight = 15;
+    option_main.back_Translate_weight = 5;//后端旋转和平移优化的权重
+    option_main.back_ceres_weight = 2;//后端ceres修正权重
+
+    option_main.back_submap_sample = 0.3f;             // 子图采样率 (sampling_ratio)，每子图参与约束搜索的节点比例
+    option_main.back_nodescan_sample = 0.5f;           // 节点扫描点落在子图内的有效比例阈值 (低于此值不建约束)
+    option_main.back_buildconstraint_distance = 15.0f; // 节点与子图中心的最大建约束距离 (max_constraint_distance, m)
+
     scout::MapBuilder builder(&option_main);
     builder.run();
     rclcpp::shutdown();
